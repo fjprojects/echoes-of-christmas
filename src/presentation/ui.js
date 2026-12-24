@@ -496,18 +496,28 @@ export function createGameUI(root, options = {}) {
     lastTurn = turnVal;
 
     const echoes = Array.isArray(state.echoes) ? state.echoes : [];
-    elEchoCount.textContent = String(echoes.length);
+    const requiredSlots = Number.isInteger(state.minEchoes) && state.minEchoes >= 1
+      ? state.minEchoes
+      : (state.levelId === 'echo-choir' ? 1 : Math.max(1, meta.minEchoes ?? 1));
+    elEchoCount.textContent = `${echoes.length}/${requiredSlots}`;
 
-    if (echoes.length !== lastEchoCount || lastLevelIndex !== state.levelIndex || elEchoPips.children.length === 0) {
-      if (echoes.length === 0) {
-        elEchoPips.innerHTML = `<span class="eoc-echo-pip is-empty" title="No echoes yet"></span>`;
-      } else {
-        elEchoPips.innerHTML = echoes.map((_, i) => {
+    if (
+      echoes.length !== lastEchoCount ||
+      lastLevelIndex !== state.levelIndex ||
+      elEchoPips.children.length !== Math.max(requiredSlots, echoes.length)
+    ) {
+      const slotTotal = Math.max(requiredSlots, echoes.length);
+      let html = '';
+      for (let i = 0; i < slotTotal; i++) {
+        if (i < echoes.length) {
           const color = ECHO_COLORS[i % ECHO_COLORS.length];
           const label = ROMAN[i] || String(i + 1);
-          return `<span class="eoc-echo-pip is-active" style="--pip-color:${color}" title="Echo ${label}">${label}</span>`;
-        }).join('');
+          html += `<span class="eoc-echo-pip is-active" style="--pip-color:${color}" title="Echo ${label}">${label}</span>`;
+        } else {
+          html += `<span class="eoc-echo-pip is-empty" title="Echo slot ${i + 1} of ${requiredSlots}"></span>`;
+        }
       }
+      elEchoPips.innerHTML = html;
       lastEchoCount = echoes.length;
     }
 
@@ -692,6 +702,7 @@ export function createGameUI(root, options = {}) {
       const active = idx === state.levelIndex && state.screen !== 'title';
       const showSub = !isDuplicateLevelLabel(lvl.subtitle, levelNum);
       const desc = lvl.idea || lvl.objective || '';
+      const cardEchoes = lvl.id === 'echo-choir' ? 1 : (lvl.minEchoes ?? levelNum);
 
       return `
         <button type="button" class="eoc-level-card ${done ? 'is-complete' : ''} ${active ? 'is-current' : ''}" data-select-level="${idx}">
@@ -703,6 +714,7 @@ export function createGameUI(root, options = {}) {
           ${showSub ? `<p class="eoc-level-sub">${escapeHtml(lvl.subtitle)}</p>` : ''}
           ${desc ? `<p class="eoc-level-idea">${escapeHtml(desc)}</p>` : ''}
           <div class="eoc-level-meta">
+            <span>${cardEchoes} ${cardEchoes === 1 ? 'Echo' : 'Echoes'}</span>
             <span>${done ? '★ Done' : 'Play →'}</span>
           </div>
         </button>
@@ -1012,6 +1024,21 @@ export function createGameUI(root, options = {}) {
           type: 'encouragement',
           progressTag: nextProg === 1 ? 'progressMelody1' : 'progressMelody2',
         }, { pose: 'happy', poseDurationMs: 2600 });
+      } else if (nextMelody.length > 0 && nextProg >= nextMelody.length && !lastSantaGateOpen) {
+        lastSantaGateOpen = true;
+        lastSantaMelodyStage = nextProg;
+        showSantaLine({
+          levelId: state.levelId,
+          levelIndex: state.levelIndex,
+          levelName: state.levelName,
+          objective: state.objective,
+          melody: nextMelody,
+          melodyProgress: nextProg,
+          turn: nextTurn,
+          echoCount: curEchoCount,
+          type: 'encouragement',
+          progressTag: 'progressGate',
+        }, { autoSpeak: true, pose: 'dancing', poseDurationMs: 3200 });
       } else if (anyLanternLit && !lastSantaLantern) {
         lastSantaLantern = true;
         showSantaLine({

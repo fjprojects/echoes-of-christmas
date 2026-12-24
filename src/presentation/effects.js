@@ -21,6 +21,7 @@ export function createEffects() {
   let ribbons = [];
   let floatingStars = [];
   let musicNotes = [];
+  let confetti = [];
   let chimneys = [];
   let rewindFlash = 0; // 0..1 active reverse-time sweep
   let rewindDuration = 0.36;
@@ -313,12 +314,40 @@ export function createEffects() {
     targetScreenGlow = Math.max(0, Math.min(1, value));
   }
 
+  /**
+   * Festive Christmas confetti flakes (gold, crimson, frost cyan, evergreen, snow).
+   */
+  function spawnConfettiBurst(x = width * 0.5, y = height * 0.28, count = 28) {
+    if (reducedMotion) return;
+    const colors = ['#ffd86b', '#d9485f', '#72e6ff', '#45b887', '#fff7e0'];
+    const safeCount = Math.min(48, count);
+    for (let i = 0; i < safeCount; i++) {
+      const angle = Math.random() * Math.PI * 2;
+      const spd = 40 + Math.random() * 145;
+      confetti.push({
+        x: x + (Math.random() - 0.5) * 40,
+        y: y + (Math.random() - 0.5) * 16,
+        vx: Math.cos(angle) * spd,
+        vy: Math.sin(angle) * spd * 0.65 - 65,
+        w: 4 + Math.random() * 4.5,
+        h: 2.5 + Math.random() * 3,
+        rot: Math.random() * Math.PI * 2,
+        rotSpd: (Math.random() - 0.5) * 8,
+        color: colors[i % colors.length],
+        life: 1,
+        decay: 0.24 + Math.random() * 0.14,
+      });
+    }
+    if (confetti.length > 140) confetti.splice(0, confetti.length - 140);
+  }
+
   function resetCelebrations() {
     celebrating = false;
     goldenSnowTimer = 0;
     targetScreenGlow = 0;
     musicNotes = [];
     floatingStars = [];
+    confetti = [];
   }
 
   /**
@@ -489,7 +518,22 @@ export function createEffects() {
         if (floatingStars.length < 28) {
           spawnRisingStars(3, width * 0.5, height * 0.76, width * 0.68);
         }
+        if (confetti.length < 60) {
+          spawnConfettiBurst(width * (0.2 + Math.random() * 0.6), height * 0.16, 12);
+        }
       }
+    }
+
+    // Festive fluttering confetti
+    for (let i = confetti.length - 1; i >= 0; i--) {
+      const cf = confetti[i];
+      cf.x += cf.vx * clampedDt + Math.sin(time * 3.5 + cf.rot) * 16 * clampedDt;
+      cf.y += cf.vy * clampedDt;
+      cf.vy += 115 * clampedDt;
+      cf.vx *= 0.985;
+      cf.rot += cf.rotSpd * clampedDt;
+      cf.life -= cf.decay * clampedDt;
+      if (cf.life <= 0 || cf.y > height + 20) confetti.splice(i, 1);
     }
 
     // Floating rising golden stars
@@ -586,6 +630,16 @@ export function createEffects() {
       ctx.beginPath();
       ctx.arc(p.x, p.y, Math.max(0.6, p.r * p.life), 0, Math.PI * 2);
       ctx.fill();
+    }
+
+    // Festive Christmas confetti
+    for (const cf of confetti) {
+      ctx.save();
+      ctx.translate(cf.x, cf.y);
+      ctx.rotate(cf.rot);
+      ctx.fillStyle = hexToRgba(cf.color, Math.max(0, Math.min(1, cf.life)));
+      ctx.fillRect(-cf.w / 2, -cf.h / 2, cf.w, cf.h);
+      ctx.restore();
     }
 
     // Floating golden stars drifting upward
@@ -701,6 +755,7 @@ export function createEffects() {
     spawnMelodyCompleteBloom,
     spawnRisingStars,
     spawnMusicNotes,
+    spawnConfettiBurst,
     triggerGoldenSnow,
     setWarmScreenGlow,
     resetCelebrations,

@@ -110,12 +110,16 @@ export function createAudio(options = {}) {
   let prevMelodyProgress = 0;
   let prevLevelIndex = -1;
   let prevScreen = 'title';
+  let prevTurnForBells = 0;
+  let prevBellActors = new Map();
+  let speechDucking = false;
 
   const lastBellTimeByNote = new Map();
   let lastCelebrationAudioAt = -Infinity;
 
   function computeMusicTargetGain() {
     if (muted || musicMuted) return 0;
+    if (speechDucking) return 0.08;
     if (scene === 'paused') return 0.14;
     if (scene === 'levelComplete' || scene === 'victory') return 0.18;
     if (scene === 'levelSelect') return 0.40;
@@ -495,17 +499,56 @@ export function createAudio(options = {}) {
     const nextMelody = Array.isArray(snapshot.melody) ? snapshot.melody : [];
     const nextMelodyProgress = Number.isInteger(snapshot.melodyProgress) ? snapshot.melodyProgress : 0;
     const nextIsChoir = nextMelody.length > 0 || snapshot.levelId === 'echo-choir';
+    const nextTurn = Number(snapshot.turn ?? 0);
+    const nextBells = Array.isArray(snapshot.bells) ? snapshot.bells : [];
+
+    // Build current actor coordinates so we can detect steps onto C / G / E bells
+    // even if the host controller does not forward individual 'bellRung' events.
+    const nextActorCoords = new Map();
+    if (snapshot.player) {
+      nextActorCoords.set('player', `${snapshot.player.x},${snapshot.player.y}`);
+    }
+    if (Array.isArray(snapshot.echoes)) {
+      snapshot.echoes.forEach((echo, idx) => {
+        nextActorCoords.set(String(echo.id ?? `echo-${idx}`), `${echo.x},${echo.y}`);
+      });
+    }
 
     if (nextLevelIndex !== prevLevelIndex) {
       prevLevelIndex = nextLevelIndex;
       prevMelodyProgress = nextMelodyProgress;
-    } else if (nextIsChoir && nextMelodyProgress !== prevMelodyProgress) {
-      if (nextMelody.length > 0 && nextMelodyProgress >= nextMelody.length && prevMelodyProgress < nextMelody.length) {
-        play('melodyComplete');
-      } else if (nextMelodyProgress < prevMelodyProgress && prevMelodyProgress > 0 && (snapshot.turn ?? 0) > 0) {
-        play('melodyReset');
+      prevTurnForBells = nextTurn;
+      prevBellActors = nextActorCoords;
+    } else {
+      // Detect bells rung on a new turn (deduplicated per note per turn).
+      if (nextScreen === 'playing' && nextBells.length > 0 && nextTurn > prevTurnForBells) {
+        const bellAtCoord = new Map(nextBells.map((b) => [`${b.x},${b.y}`, b]));
+        const rungNotes = new Set();
+        for (const [id, coord] of nextActorCoords.entries()) {
+          const prevCoord = prevBellActors.get(id);
+          if (prevCoord !== undefined && prevCoord !== coord) {
+            const bell = bellAtCoord.get(coord);
+            if (bell) {
+              const note = String(bell.note || bell.id).toUpperCase();
+              if (!rungNotes.has(note)) {
+                rungNotes.add(note);
+                playBellNote(note, id !== 'player');
+              }
+            }
+          }
+        }
       }
-      prevMelodyProgress = nextMelodyProgress;
+      prevTurnForBells = nextTurn;
+      prevBellActors = nextActorCoords;
+
+      if (nextIsChoir && nextMelodyProgress !== prevMelodyProgress) {
+        if (nextMelody.length > 0 && nextMelodyProgress >= nextMelody.length && prevMelodyProgress < nextMelody.length) {
+          play('melodyComplete');
+        } else if (nextMelodyProgress < prevMelodyProgress && prevMelodyProgress > 0 && nextTurn > 0) {
+          play('melodyReset');
+        }
+        prevMelodyProgress = nextMelodyProgress;
+      }
     }
 
     if (nextScreen === 'levelComplete' && prevScreen !== 'levelComplete' && nextIsChoir) {
@@ -536,6 +579,11 @@ export function createAudio(options = {}) {
     sfxMuted = Boolean(value);
     savePref(SFX_MUTE_KEY, sfxMuted);
     applyGainTargets(0.04);
+  }
+
+  function setSpeechDucking(active) {
+    speechDucking = Boolean(active);
+    applyGainTargets(speechDucking ? 0.08 : 0.25);
   }
 
   function unlock() {
@@ -571,6 +619,7 @@ export function createAudio(options = {}) {
     },
     setSfxMuted,
     isSfxMuted: () => sfxMuted,
+    setSpeechDucking,
     toggleSfx() {
       setSfxMuted(!sfxMuted);
       return sfxMuted;

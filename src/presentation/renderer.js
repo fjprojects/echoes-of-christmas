@@ -45,6 +45,30 @@ const PHASE_TO_SCREEN = Object.freeze({
   victory: 'victory',
 });
 
+const LEVEL_MIN_ECHOES = Object.freeze({
+  'first-echo': 1,
+  'two-hands': 2,
+  'lantern-grove': 3,
+  'echo-choir': 1,
+});
+
+/**
+ * Determine the intended minimum echo count from level metadata rather than
+ * guessing blindly from the level index (e.g. Echo Choir needs 1 echo, not 4).
+ */
+export function getLevelMinEchoes(level, levelIndex = 0) {
+  if (Number.isInteger(level?.minEchoes) && level.minEchoes >= 1) {
+    return level.minEchoes;
+  }
+  if (level?.id && LEVEL_MIN_ECHOES[level.id] !== undefined) {
+    return LEVEL_MIN_ECHOES[level.id];
+  }
+  if (Array.isArray(level?.melody) && level.melody.length > 0) {
+    return 1;
+  }
+  return Math.max(1, (levelIndex ?? 0) + 1);
+}
+
 /**
  * Direct adapter for OpenCode's `GameController` instance (`src/game/gameController.js`).
  * Returns a pure snapshot suitable for both `renderer.setState(...)` and `ui.updateState(...)`
@@ -137,7 +161,7 @@ export function controllerToPresentationState(controller) {
     treeTier,
     turn: tick ?? 0,
     canRewind,
-    minEchoes: Math.max(1, (levelIndex ?? 0) + 1),
+    minEchoes: getLevelMinEchoes(level, levelIndex),
     gridWidth: level.cols,
     gridHeight: level.rows,
     grid,
@@ -591,6 +615,7 @@ export function createRenderer(canvas, options = {}) {
     effects.setWarmScreenGlow(0.88);
     effects.triggerGoldenSnow(7.0);
     effects.spawnRisingStars(26, width * 0.5, height * 0.78, width * 0.80);
+    effects.spawnConfettiBurst(width * 0.5, height * 0.28, 42);
     effects.spawnTreeRibbon(width * 0.22, height * 0.72, treeAnchor.x, treeAnchor.y - treeAnchor.height * 0.94, '#ffd978');
     effects.spawnTreeRibbon(width * 0.78, height * 0.72, treeAnchor.x, treeAnchor.y - treeAnchor.height * 0.94, '#7ce8ff');
     effects.spawnMelodyCompleteBloom(treeAnchor.x, treeAnchor.y - treeAnchor.height * 0.52);
@@ -710,6 +735,7 @@ export function createRenderer(canvas, options = {}) {
         const gp = tileToWorld(melodyGate.x, melodyGate.y);
         if (next.melody.length > 0 && curProg >= next.melody.length && prevMelodyProgress < next.melody.length) {
           effects.spawnMelodyCompleteBloom(gp.x, gp.y);
+          effects.spawnConfettiBurst(gp.x, gp.y - 12, 20);
         } else if (curProg < prevMelodyProgress && prevMelodyProgress > 0) {
           effects.spawnMelodyResetWave(gp.x, gp.y);
         }

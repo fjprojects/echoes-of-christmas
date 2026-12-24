@@ -14,6 +14,8 @@
  *     never overlaps multiple voices, and respects Voice On/Off preferences.
  */
 
+import { getActiveAudio } from './audio.js';
+
 const VOICE_MUTE_KEY = 'echoes-of-christmas-santa-voice-muted';
 
 // Shared live pose state so Canvas Santa, UI Santa portrait, and speech stay in sync.
@@ -241,6 +243,7 @@ export function createSantaStoryteller(options = {}) {
 
   function stopSpeaking() {
     speaking = false;
+    getActiveAudio()?.setSpeechDucking?.(false);
     if (!hasSpeech()) return;
     try {
       window.speechSynthesis.cancel();
@@ -259,9 +262,13 @@ export function createSantaStoryteller(options = {}) {
       utter.rate = 0.93;
       utter.pitch = 0.88;
       utter.volume = 0.92;
-      utter.onstart = () => { speaking = true; };
+      utter.onstart = () => {
+        speaking = true;
+        getActiveAudio()?.setSpeechDucking?.(true);
+      };
       utter.onend = () => {
         speaking = false;
+        getActiveAudio()?.setSpeechDucking?.(false);
         const cur = getSantaPose();
         if (cur === 'talking' || cur === 'pointing' || cur === 'thinking') {
           setSantaPose('idle', 0);
@@ -269,6 +276,7 @@ export function createSantaStoryteller(options = {}) {
       };
       utter.onerror = () => {
         speaking = false;
+        getActiveAudio()?.setSpeechDucking?.(false);
         const cur = getSantaPose();
         if (cur === 'talking') setSantaPose('idle', 0);
       };
