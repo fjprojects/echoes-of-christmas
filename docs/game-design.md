@@ -14,7 +14,7 @@ This revision aligns the document with the actual project files:
 - `src/game/levels.js` — three compiled levels and their gate wiring.
 - `src/game/simulation.js` — turn rules, gate rules, echo replay, and win condition.
 - `src/game/gameController.js` — recordings, rewinds, pause/resume, room restart, level select, return to title, and phases.
-- `tests/simulation.test.js` and `tests/presentation.test.js` — 21 automated tests for the engine and presentation adapter.
+- `tests/simulation.test.js` and `tests/presentation.test.js` — automated tests for the engine and presentation adapter.
 - `src/presentation/INTERFACE.md` — the boundary for visuals, UI, and audio.
 - `src/main.js` — the wired app entry that connects the controller to the Canvas renderer, UI, and audio modules.
 
@@ -751,7 +751,7 @@ Mobile haptics are optional and proposed only: a light pulse on plate press or K
 - **Echo activation (signature moment):** when an echo is the actor that steps onto a plate or K, run a gold pulse from that echo's feet along the link thread to the gate, lift its scarf, and raise a ring of amber runes. Carry the pulse along every requirement thread of that gate. When the last required thread lights, the gate opens as the pulse arrives. This should be the most satisfying ordinary moment in the game: *your past self just did something for you.*
 - **Rewind transition:** the engine reset is instant. Add a visual flourish of about 0.2–0.3 seconds: flakes slow and reverse, a cyan ring contracts toward Nell's bell, echoes fade in at spawn with a slight stagger by order, and K's flame goes out. The player can input immediately during the flourish; if they do, cancel or shorten it and show the new tick. Never lock input until a rewind animation finishes.
 - **Recording end:** when an echo's log ends, it settles with a small ripple and relaxed posture. If it is on a plate, the plate stays gold and the thread stays lit. This visually teaches "an echo rests and keeps holding."
-- **Level solved:** entering `T` puts the controller into the `solved` phase. Slow the snow slightly, show a ribbon of light rising from the goal to the tree, and light that level's tier. Then show the solved card with the caption and a **Continue / Next Level** control. On Level 3, the label is **Finish**; activating it enters `complete` and starts the final victory sequence. Do not light the full victory during the `solved` phase of Level 3 unless the presentation layer intentionally plays the finale there; the engine's `complete` phase is the canonical trigger.
+- **Level solved:** entering `T` puts the controller into the `solved` phase. The wired renderer triggers the level-complete event and the UI shows the level-complete card with Turns, Echoes, **Replay**, and **Next Level**. On Level 3, the label is **Light the Star**; activating it enters `complete` and starts the victory cue and screen. Do not confuse the Level 3 `solved` card with the final `complete` victory; the `complete` phase is the canonical trigger for the full celebration.
 - **Final victory sequence (8–10 seconds, on `complete`):**
   1. The three echoes appear beside Nell as clear, warm-edged figures — still translucent, but now glowing gold and cyan together.
   2. Three threads of light rise from the echoes to the bottom, middle, and top of the tree. The tree lights tier by tier, then the star catches with a soft starburst of paper-cut rays.
@@ -769,65 +769,62 @@ No new controls, no quick-time events, and no fail states appear in the finale.
 
 The stage is the interface. The HUD should disappear during the best moments. It shows only what the player needs to make the next decision: current level, tick, echo count, rewind control, and the current hint. No health bar, score, timer, or fail meter.
 
-### 7.2 What the current wired UI provides
+### 7.2 What the wired UI provides
 
-`index.html` and `src/main.js` currently render a minimal, accessible DOM interface over the real controller:
+`src/main.js` now connects the real controller to the Canvas renderer, the UI layer, and the procedural audio module. `UI_LEVELS` is built from `LEVELS`, so the running app uses the engine titles, IDs, objectives, and tree tiers. The static fallback `DEFAULT_LEVELS` in `ui.js` is bypassed because `main.js` passes `UI_LEVELS`.
 
-- **Title state:** a short intro, a Start button, the permanent control help line, and the message *"Start when ready. Every move advances one turn."*
-- **Playing state:** the map grid; the status line (`Level title · tick N · E echoes`); a Level card with the engine title, objective, and built-in hint; a Timeline card showing the current recording and each echo's log and settled/replaying state; buttons for **Rewind — R** (disabled when no commands are recorded) and **Wait — Space**; and direct controls for Start, Next, Finish, and Play Again as the phase changes.
-- **Actor markers:** the player is badge `P`; echoes are numbered `1`, `2`, `3` in creation order. Multiple actors on one tile stack as badges.
-- **Keyboard:** Arrow keys / WASD move; Space or `.` waits; R rewinds; Enter starts or continues.
+- **Title:** the *Mistlewick Winter Tale* title card with the game title and tagline; **Play**, **Select Level**, **How to Play**, and a Sound toggle. A skippable first-time **Guided Tour** can start after the first Play; it is stored as seen, and **Replay Tutorial** is available from Pause and How to Play.
+- **Playing HUD:** level badge with tree progress, engine level title, subtitle (`Level 1`, etc.), and objective; **Turn** counter; **Echoes** counter shown as `n/par` with Roman-numeral pips (`I`, `II`, `III`, …); Hint (`H`), Mute, and Pause buttons; the whisper strip for the current hint; a keycap strip (Move, Wait, Rewind, Restart, Hint, Pause); an on-screen **Rewind** bell button; and a touch D-pad with a center Wait button.
+- **Canvas stage:** the renderer draws the village backdrop, Great Everlight, plates, gates, lantern switch, Star Socket, Nell, echoes, link threads, particles, and snow. Actors are interpolated visually while the logical state stays discrete. `controllerToPresentationState` supplies engine data, derived plates/latches/gates, and presentation metadata.
+- **Level complete card:** Turns, Echoes, **Replay**, and **Next Level**; on Level 3 the primary button reads **Light the Star**.
+- **Pause overlay:** **Resume**, **Restart Room (Clear Echoes)**, **Select Level**, **How to Play**, **Replay Tutorial**, and **Return to Title**.
+- **Level select:** three cards built from engine levels, showing each title, level number, echo par, and completion state. Choosing a card calls `controller.selectLevel(index)` and starts that level fresh with zero echoes.
+- **Victory screen:** *"No one lights the tree alone."*, total turns and echoes shared, **Play Again**, **Select Level**, and **Title**.
+- **Sound:** the procedural audio module is wired for gameplay and UI cues; mute works from the button or **M**, and mute state persists.
 
-This minimal UI is functional and testable. It is not the final visual presentation.
+### 7.3 HUD and readability
 
-### 7.3 Proposed polished HUD (presentation target, not yet wired)
-
-The Canvas renderer, UI layer, and audio module in `src/presentation/` describe a richer interface. If they are connected to the controller, the target layout is:
-
-- **Top-left:** a small brass title plaque with the level number and engine title, plus three tiny tree-light pips showing restored tiers. No health bar, score, or timer.
-- **Top-center (or under the plaque on narrow screens):** **Echo Choir** row. One frost-bell icon per active echo, added with a soft pop on each rewind. When the count reaches the recommended par (1, 2, 3), the bells turn warm gold. Extra echoes remain cyan. On small screens show up to five icons, then `+N`.
-- **Top-right:** pause/menu and sound controls. **Pause and sound buttons require wiring in the presentation layer; the engine has no pause phase.**
-- **Bottom-center whisper strip:** a narrow, semi-transparent midnight strip with one or two short lines in a friendly serif face. It can carry story captions and optional contextual nudges. It must not cover a gate, the goal, a plate, or the bottom row of the map.
-- **Bottom-right control prompts:** `R — Rewind`, `Space — Wait`, and `Enter — Continue` when relevant. A touch layout would replace these with a large frost-bell rewind button, a wait button, and a four-way pad. **Touch controls are not implemented in the current wired UI.**
-- **No modal instruction panel in the first 30 seconds.** The first level teaches by layout, hint, and one visible on-screen `R` prompt that pulses gently when the player first stands on plate A.
-
-All presentation should read level names and IDs from the engine: **The First Echo**, **Two Hands**, and **The Lantern in the Grove**. Do not ship a second set of level names in the final UI.
+- **Top-left:** a glass-and-brass level badge with tree progress, level subtitle, engine title, and the objective below it. No health bar, score, or timer.
+- **Top-right:** Turn count, Echoes `n/par` with pips, and Hint, Mute, and Pause icon buttons. Extra echoes are shown beyond par, so the HUD never implies a hard cap.
+- **Bottom dock:** whisper strip, compact keycap strip, large Rewind bell button, and the touch D-pad. The touch pad uses a center Wait button and four direction buttons.
+- **Par display warning:** the HUD marks Level 3 par as 3. That is the reference-route par, not the current true minimum, because the corridor shortcut still exists. Fix the map before treating the `3` as a requirement.
+- **Engine names only:** the running app uses **The First Echo**, **Two Hands**, and **The Lantern in the Grove**. Do not introduce a second set of level names in the wired UI.
+- **Copy detail:** the How to Play overlay and one touch label currently say "beat" where the engine means a turn/tick. The rules are turn-based and untimed. Treat "beat" there as informal wording, and change it to "turn" when presentation copy is next edited.
 
 ### 7.4 Whisper-strip voice
 
-Short, warm, concrete. Never scold. Never say "You failed." Use "Try," "Let," "The gate is listening," and "Fold again." Story captions are poetic but short. Practical hints appear only after a short stuck period, in this order:
+Short, warm, concrete. Never scold. Never say "You failed." Use "Try," "Let," "The gate is listening," and "Fold again." Story captions are poetic but short. The HUD's Hint button or **H** toggles the level's built-in hint in the whisper strip.
 
-1. Draw attention to the relevant object ("The grove gate needs the lantern and plate C.").
-2. Name the obstacle ("You cannot open it for yourself and walk through.").
-3. State the action ("Let an echo keep the plate. Then fold again.").
-
-Each compiled level already has one built-in `hint` string, quoted in Section 3. Progressive hints and a Hint key are proposed presentation features and need UI support; they are not engine commands.
+Each compiled level has one built-in `hint` string, quoted in Section 3. It is a single hint, not a progressive hint sequence. The optional contextual whisper nudges in Section 3 are proposed copy for a future context-aware system; they are not automatic engine triggers.
 
 ### 7.5 Onboarding in the first 20 seconds
 
+A skippable Guided Tour (Movement → Wait → Rewind → Echoes and Plates) can run on the first Play. For a timed competition demo, skip it or pre-mark it as seen. The core lesson still works without the tour:
+
 1. Player starts Level 1. Nell is two steps from plate A, gate 1 is closed, and the path to the tree is visible below it.
 2. The player moves. Footprints and scarf make movement readable immediately.
-3. The player steps on A. Gate 1 opens across the room with a light thread and chime. The `R — Rewind` prompt pulses.
+3. The player steps on A. Gate 1 opens across the room with a light thread and chime. The `R` prompt is visible in the keycap strip and on the Rewind button.
 4. The player presses R. Echo 1 reappears at spawn and repeats `Right, Right`.
-5. Echo 1 lands on A. Gate 1 opens again. The player walks through. **Lesson complete before any paragraph of text.**
+5. Echo 1 lands on A. Gate 1 opens again. The player walks through. **Lesson complete.**
 
 ### 7.6 Menus and flow
 
-- **Title screen (proposed visual target):** the village square under the dark tree, snow falling, Nell small in the foreground. Title in a hand-lettered or elegant open-source serif such as Fraunces, with a simple rounded sans such as Nunito Sans for controls. Buttons: **Play**, **Sound**, **Full Screen** (if supported). A small line under the title: *You cannot be in two places at once. Be in more.*
-- **Level intro:** a short location title and opening caption, skippable by moving. It must not delay the first tick.
-- **Level solved:** tree tier lights; caption; **Next Level** (or **Finish** on Level 3) with Enter/Space. Show the echo count without grading the player. Never call extra echoes a failure.
-- **Level select:** a postcard list for the three levels is a desirable presentation feature for judges and returning players. **It is not implemented in the controller or wired UI.** `GameController` has no "start at level N" method; adding one would be an OpenCode change, not a design assumption.
-- **Pause:** Resume, restart options, sound sliders, Reduce Motion, Full Screen. **The engine has no pause phase and no room-restart method.** Do not present these as working until they are wired.
-- **Final screen:** final theme line, title, **Play Again**, and a clean return to the title. Play Again restarts the campaign from Level 1 through `startGame()`.
+- **Title:** title card, Play, Select Level, How to Play, Sound toggle. The town and the Great Everlight are rendered behind the title card. Play starts the campaign from Level 1 and clears campaign stats.
+- **Level select:** opened from Title, Pause, or Victory. It starts the selected level immediately with a fresh timeline. It does not preload echoes.
+- **Pause:** Escape pauses and resumes. Pause offers Resume, Restart Room (Clear Echoes), Select Level, How to Play, Replay Tutorial, and Return to Title. `restartRoom()` works from pause, gameplay, or the solved screen; `returnToTitle()` clears the active run and returns to the title.
+- **How to Play and Guided Tour:** the field-guide overlay explains movement, waiting, rewind, and glyph matching. The guided tour highlights the HUD controls and can be skipped or replayed.
+- **Level solved:** the level-complete card shows the restored tier, turns, echoes, Replay, and Next Level. On Level 3 the primary action is **Light the Star**, which calls `nextLevel()` and enters `complete` with the victory cue and screen.
+- **Level intro/captions:** short captions from Section 3 are still presentation copy to add around the wired flow; they must not delay the first tick.
+- **Still proposed, not wired:** a Full Screen button, separate Music/Effects/Ambience sliders, a manual Reduce Motion toggle, and a Stage Demo preload. Do not show these as working until they are implemented.
 
 ### 7.7 Accessibility and inclusiveness
 
 - **Color independence:** plates use letters, gates use numbers, and requirements are shown with glyphs plus link threads, opening animation, and sound. K has a distinct lantern shape. Color-blind players never need to distinguish red from green.
 - **Turn-based access:** there is no timer, no reaction-time test, and no penalty for waiting. This is the strongest accessibility feature of the engine. Do not add timed windows in presentation.
-- **Rapid input:** animations must not queue or delay commands. Players who think slowly and players who enter commands quickly should both get immediate responses.
-- **Reduce Motion (proposed presentation option):** remove parallax and screen nudges, replace continuous snow with sparse flakes, shorten the rewind flourish to a quick fade, and keep all puzzle timing and tick results unchanged.
-- **Audio:** once audio is wired, provide separate Music, Effects, and Ambience sliders and persistent mute. No crucial information may be audio-only; all objectives, hints, and echo states are text as well as sound.
-- **Touch / motor access (proposed):** large targets and separate Wait and Rewind buttons, if touch controls are wired. No action requires pressing two keys at once.
+- **Rapid input:** the renderer interpolates actors between discrete states, but input is handled immediately. Animations must not queue or delay commands. Players who think slowly and players who enter commands quickly should both get immediate responses.
+- **Reduce Motion:** the renderer and styles react to the operating system's `prefers-reduced-motion: reduce` setting. A manual in-game toggle is proposed, not wired.
+- **Audio:** mute works with **M** or the sound button and persists. Separate Music, Effects, and Ambience sliders are proposed. No crucial information is audio-only; objectives, hints, and echo state are visible in the HUD as well as represented in sound.
+- **Touch / motor access:** the wired UI has a large Rewind button, a four-way touch pad, a center Wait button, and large menu buttons. No action requires pressing two keys at once.
 - **Captions and language:** simple English, short lines, high contrast on the whisper strip. Avoid text over busy snow.
 
 ---
@@ -844,7 +841,7 @@ Say this sentence before showing anything. Then prove it in 30 seconds. Do not o
 
 The demo must show three things in order: **the rule in 7 seconds, the depth in 10 seconds, the payoff in 10 seconds.**
 
-**Proposed setup:** a presentation-only **Stage Demo** state for Level 3. It is the real Level 3 at the start of the final attempt, with three correct echo logs preloaded — Echo 1 `[Up, Up]`, Echo 2 `[Up × 6, Right × 4]`, Echo 3 `[Up × 6, Right × 9, Down × 6, Right, Left, Up, Up]` — and Nell at the spawn tile at tick 0. No new gameplay rules are added. **This hook is not implemented today.** Without it, record the same real Level 3 final attempt from the engine and edit it into the 30-second video.
+**Proposed setup:** a presentation-only **Stage Demo** state for Level 3. It is the real Level 3 at the start of the final attempt, with three correct echo logs preloaded — Echo 1 `[Up, Up]`, Echo 2 `[Up × 6, Right × 4]`, Echo 3 `[Up × 6, Right × 9, Down × 6, Right, Left, Up, Up]` — and Nell at the spawn tile at tick 0. No new gameplay rules are added. **This hook is not implemented today.** The wired **Select Level** menu can start Level 3 fresh, but it cannot preload these echoes. Without the hook, record the same real Level 3 final attempt from the engine and edit it into the 30-second video.
 
 Because the engine is turn-based, there is no fixed tick clock. For a live demo, the presenter enters commands at about 3–3.5 per second. For a recorded demo, pace or speed-ramp the capture so the timing marks below land on time. The commands shown are the real engine-valid commands from Section 3.
 
@@ -854,7 +851,7 @@ Because the engine is turn-based, there is no fixed tick clock. For a live demo,
 | 0:02.5–0:10.0 | Live Level 1, clean single take, no commentary | `Right × 2` to plate A. Gate 1 opens. Press **R**. Echo 1 repeats the walk and holds A. Nell takes `Right × 5, Down × 6, Right × 5` through gate 1 to the tree. | The entire unique mechanic is understood with no explanation. The judge sees: *my past self just helped me.* |
 | 0:10.0–0:10.6 | Gold-white paper-burn transition | Quick cut to prepared Level 3 final attempt. Small caption: **"Now watch three of them."** | Resets scale expectations without claiming three are mandatory. |
 | 0:10.6–0:20.4 | Level 3 final attempt, full stage, minimal HUD | On-screen tags appear as each ghost takes its post: **ECHO 1 — HOLDS A**, **ECHO 2 — HOLDS B**, **ECHO 3 — LIGHTS THE LANTERN K, TAKES C**. Nell follows Echo 3 for 25 ticks. On tick 26 Nell steps left off C; Echo 3 stays; the lantern K stays lit; gate 3 stays open. Nell walks through gate 3 and reaches the tree on tick 31. | Shows the depth: echoes are not just buttons. They light a lasting lantern, take over a plate at the exact handoff, and let the player walk through a two-condition gate. Every word shown is true in the engine. |
-| 0:20.4–0:29.0 | Real victory sequence: the Great Everlight lights tier by tier, snow turns gold, three echoes raise their lanterns and fade | If playing live through the controller, press **Enter** on the **Finish** card to move from `solved` to `complete`, then let the victory run. In an edited video, cut straight to the `complete` presentation. | The emotional payoff: warmth, completion, and a memorable final image. |
+| 0:20.4–0:29.0 | Real victory sequence: the Great Everlight lights tier by tier, snow turns gold, three echoes raise their lanterns and fade | If playing live through the controller, press **Enter** on the level-complete card (the primary button reads **Light the Star**) to move from `solved` to `complete`, then let the victory run. In an edited video, cut straight to the `complete` presentation. | The emotional payoff: warmth, completion, and a memorable final image. |
 | 0:29.0–0:30.0 | Final card | **"No one lights the tree alone."** Then title: *Echoes of Christmas*. | The theme and the name are the last things judges remember. |
 
 **Fallback without a Stage Demo hook:** record the exact Level 3 reference final attempt during normal play and edit the 30-second video as: Level 1 live 7 seconds, then Level 3 final attempt 10 seconds, then victory 9 seconds, then cards. Do not try to play all three setup attempts of Level 3 live inside 30 seconds; those attempts take too long and add dead time.
@@ -865,7 +862,7 @@ Because the engine is turn-based, there is no fixed tick clock. For a live demo,
 
 - Do not talk over the Level 1 rewind or the moment Nell steps off C while Echo 3 stays. Those two images are the pitch.
 - Press **R** clearly on the reveal. If possible, use a large keycap overlay or a small physical handbell as the presenter's reset cue; the bell is optional, the clarity is not.
-- Hide debug UI, cursor, and development overlays for the demo.
+- Hide debug UI, cursor, and development overlays for the demo. Skip or pre-dismiss the first-time **Guided Tour** so it does not cover the 30-second run.
 - Keep a working fallback that does not depend on the Stage Demo state. Test the recorded clip before presenting.
 
 ### 8.3 Making the game memorable at judging
@@ -881,7 +878,7 @@ Because the engine is turn-based, there is no fixed tick clock. For a live demo,
 
 Let them play Level 1 fresh. If they solve it quickly, show Level 2 and explain the relay: the second echo's route runs through the first echo's gate, and gate 2 needs plates A and B together. Then show the Level 3 handoff on a prepared screen if available. This converts a 30-second demo into a hands-on memory without risking a live failure on the main stage.
 
-**Current UI limitation:** the wired app has no level-select button. For judging, either prepare separate browser tabs or have OpenCode expose a small, non-gameplay launch step. Do not plan the demo around a level-select menu that does not exist yet.
+**Level select for judging:** the wired app now has **Select Level** on the title, pause, and victory screens, and it starts the chosen level fresh through `controller.selectLevel()`. Use it to jump to Level 1 or Level 2 for hands-on play. It does **not** preload the Level 3 choir, so for the Level 3 handoff use a prepared recording or a Stage Demo hook. Also skip or pre-dismiss the first-time Guided Tour before a timed run.
 
 ---
 
@@ -894,34 +891,33 @@ Priorities are ordered by what makes the submitted game complete, solvable, and 
 1. **Fix the Level 3 map shortcut.** Close the central corridor at row 6, columns 5–8 (or an equivalent wall layout) so the tree can be reached only through gate 3. Keep the 31-tick reference route working and add a regression test showing the 15-tick shortcut is blocked. Until this is done, do not claim three echoes are required.
 2. **Keep the deterministic turn engine intact.** One command = one tick, blocked and WAIT commands recorded, gates read the start-of-tick world, echoes replay in lockstep and wait after exhaustion, K latches per attempt and clears on rewind, only the player completes on `T`.
 3. **Keep all three levels complete and verified.** The reference solutions must pass through the real controller after every map or rule change. Minimum echoes must be rechecked after the Level 3 fix: 1, 2, and 3.
-4. **Ship one connected, playable presentation.** Today `src/main.js` uses the minimal HTML view, while the Canvas renderer, UI, and audio modules are not connected. Either wire the presentation layer to the real controller through `controllerToPresentationState` or polish the wired HTML view. Title → Level 1 → Level 2 → Level 3 → Finish → victory → Play Again must work end to end.
-5. **Use engine data everywhere.** Display the engine titles and IDs (*The First Echo* / `first-echo`, *Two Hands* / `two-hands`, *The Lantern in the Grove* / `lantern-grove`) and the engine objective and hint strings. Remove the old fallback labels from any screen that is wired.
+4. **Keep the wired presentation connected and playable.** `src/main.js` already wires the controller to the Canvas renderer, UI, and audio. Keep it that way. Title → Play → Level 1 → Level 2 → Level 3 → **Light the Star** → victory → Play Again must work end to end. Keep the adapter non-mutating.
+5. **Use engine data everywhere.** The app builds `UI_LEVELS` from `LEVELS`, so it shows the engine titles and IDs (*The First Echo* / `first-echo`, *Two Hands* / `two-hands`, *The Lantern in the Grove* / `lantern-grove`) and engine objective and hint strings. Keep it that way and do not reintroduce the old fallback labels in a wired screen.
 6. **Readable states at a glance:** plates `A`, `B`, `C`; lantern `K`; gates `1`, `2`, `3`; goal `T`; requirement glyphs and link threads; closed/open gates; lit/unlit lantern; echo order and settled state. Plate letters must never be confused with gate numbers.
-7. **Correct feedback for real events:** step, WAIT, blocked command, plate on/off, K latched, gate opened/closed, rewind, solved, level started, campaign complete. Animations must never delay or queue input.
-8. **A short completion moment after every level and a full victory sequence after Level 3.** Keep the engine's `solved` → Finish → `complete` flow. The final image must show the Great Everlight lit and the three echoes honored.
-9. **No dead controls.** Do not show Pause, Restart Room, Level Select, Backspace-clear, touch controls, or sound buttons unless they are actually wired to behavior.
-10. **No blocking bugs in the three reference walkthroughs.** Run `npm test` and `npm run build`; run all three reference solutions through the real controller; check the Level 3 shortcut regression once fixed.
+7. **Correct feedback for real events:** step, WAIT, blocked command, plate on/off, latch, gate opened/closed, rewind, level complete, room restart, campaign complete. Animations must never delay or queue input. Do not describe the proposed sound distinctions in Section 6.3 as already implemented.
+8. **A short completion moment after every level and the full victory sequence after Level 3.** Keep the engine's `solved` → **Light the Star** (`nextLevel()`) → `complete` flow. The final image must show the Great Everlight lit and the three echoes honored.
+9. **No dead controls and no regressions in the wired controls.** Pause, Restart Room, Backspace-clear, Select Level, Hint (`H`), Mute (`M`), guided tour, touch pad, and on-screen Rewind are now wired. The controller operations behind pause, restart, select level, and return to title are covered by the automated tests; the UI wiring itself still needs a browser check. Keep these controls connected; do not add Stage Demo or other unimplemented buttons as if they worked.
+10. **No blocking bugs in the three reference walkthroughs or UI flow.** Run `npm test` (both simulation and presentation tests) and `npm run build`; run all three reference solutions through the real controller; check the Level 3 shortcut regression once fixed.
 
 ### P1 — Should ship (turns a working game into a polished one)
 
-1. **Connect the Canvas renderer, UI layer, and audio module** to the controller, keeping the adapter non-mutating. Use the interface described in `src/presentation/INTERFACE.md`.
-2. **Signature echo feedback:** amber pulse from an echo to the plate or lantern it activates, along the matching link thread to the gate; icy/warm double chime; visible settled pose. For gate 3 in Attempt 3, show the lantern thread staying lit after C's thread goes dark and gate 3 closes. In the final attempt, show Echo 3 arriving on C on tick 25 so C's thread stays lit when Nell leaves on tick 26.
+1. **Harden the presentation adapter and UI flow:** keep `controllerToPresentationState` non-mutating and covered by tests for title, playing, paused, solved, complete, restart, select level, and return to title. Use the interface described in `src/presentation/INTERFACE.md`.
+2. **Signature echo feedback:** amber pulse from an echo to the plate or lantern it activates, along the matching link thread to the gate; icy/warm double chime; visible settled pose. For gate 3 in Attempt 3, show the lantern thread staying lit after C's thread goes dark and gate 3 closes. In the final attempt, show Echo 3 arriving on C on tick 25 so C's thread stays lit when Nell leaves on tick 26. Some of these cues are still targets rather than separate wired effects.
 3. **Scarf follow-through, afterimages, and snow dust.** Small motion details give the diorama its charm without slowing ticks.
-4. **Short rewind flourish** with input cancellation, plus sparkle-and-stagger echo spawns.
-5. **Level cards, captions, and victory sequence.** Use the engine's title, objective, and hint as the base; add the optional whisper nudges from Section 3 only if the UI supports them.
+4. **Rewind flourish with input cancellation,** plus sparkle-and-stagger echo spawns. The engine reset is instant; the flourish must never lock input.
+5. **Story captions and optional contextual hints.** Use the engine titles, objective, and hint as the base. The built-in hint is already wired to `H`; the optional whisper nudges in Section 3 need extra UI logic and are not automatic.
 6. **Stage Demo or recorded competition clip.** A small presentation-only preload hook for the Level 3 final attempt is ideal. Recorded footage from the real engine is an acceptable fallback.
-7. **Accessibility passes:** Reduce Motion, mute and volume controls, visible keyboard focus, and readable contrast. Turn-based play already removes reaction-time barriers.
-8. **Optional local progress memory** (current level or completed tiers), if easy and safe. Never require an account or network.
+7. **Accessibility polish:** keep the OS-driven Reduce Motion support and persistent mute; add visible keyboard focus checks, readable contrast, and optional manual motion/volume controls if time allows. Turn-based play already removes reaction-time barriers.
+8. **Optional local progress memory** for completed levels or tutorial state, if easy and safe. Never require an account or network.
 
 ### P2 — Nice to have only after P0 and P1 are solid
 
-1. **Level select postcards.** This needs a new controller hook for starting at a chosen level; currently no such method exists. Do not show the menu before the hook works.
-2. **Pause overlay** and room-level restart. Both need new engine/controller methods; they are not current features.
-3. **Touch controls** if judging includes tablets or phones and the UI layer is wired.
-4. **Optional replay or tick counter**, shown only after first completion.
-5. **Extra snow, window-light ripple, or choir pad layers** in the victory sequence.
-6. **A second pass on the original music theme** or an alternate softer mix.
-7. **Photo mode or share card** for the final lit-tree image.
+1. **Optional manual Reduce Motion toggle, separate Music/Effects/Ambience sliders, and Full Screen.** The current build uses OS-level reduced motion and a single persistent mute; these extra controls are not wired.
+2. **Richer victory presentation:** extra snow, window-light ripple, echo lantern raise, or extra choir pad layers beyond the current victory screen and Canvas celebration.
+3. **A second pass on the original music theme** or an alternate softer mix.
+4. **Photo mode or share card** for the final lit-tree image.
+5. **More detailed per-level stats** on the victory screen or an optional post-completion speedrun view.
+6. **Localization hooks** or a second language, only if the event requires it.
 
 ### P3 — Cut without regret under deadline pressure
 
@@ -943,9 +939,9 @@ The engine supports only `#`, `.`, `S`, `T`, `A–Z` plates, at most one `K` lat
 
 The game is turn-based. Do not add a beat clock, a 0.42-second step timer, a countdown, a timed gate window, a Last-Call Flicker that promises engine lookahead, lives, energy, scores, star ratings, fail screens, or penalties for extra echoes. A gentle "Echoes used" or tick count is fine. The reference timing margins are counts of ticks, not seconds.
 
-### 10.3 Avoid claiming features the engine does not have
+### 10.3 Avoid claiming or adding unsupported features
 
-No **Restart Room**, Backspace-clear, echo deletion, pause, level select, hint cycling key, touch D-pad, or sound button should be described as current gameplay until it is wired. `R` adds an echo; it cannot remove one. Starting the campaign again from Level 1 is not a room restart. The current `src/main.js` has none of these extra controls.
+Pause/resume, **Restart Room (Clear Echoes)**, Backspace-clear, **Select Level**, the **H** hint toggle, the touch D-pad, the on-screen Rewind button, mute, the guided tour, How to Play, and Return to Title are now wired and tested. Do not remove or break them. Do not claim features that still do not exist: single-echo deletion, a Stage Demo preload, progressive/contextual automatic hints, a hint-cycling key, a Full Screen button, separate volume sliders, a manual Reduce Motion toggle, or per-level echo preloading. `R` adds an echo and never removes one; only Restart Room clears the whole choir. `Select Level` starts a level fresh with zero echoes; it is not a demo preload.
 
 ### 10.4 Avoid hiding the Level 3 flaw
 
@@ -981,14 +977,14 @@ No settings page with dozens of options, no custom level editor, no replay edito
 
 These are the decisions that still need an answer from OpenCode, the user, or a short playtest. Each has a recommended default so work is not blocked.
 
-1. **Level 3 corridor shortcut (critical).** The map at `src/game/levels.js` allows the tree to be reached in 15 ticks with one echo, bypassing gates 2 and 3, plates B and C, and lantern K. Recommended fix: make row 6, columns 5–8 into walls (or an equivalent barrier), then verify that the 31-tick reference route still passes and the 15-tick shortcut fails. After the fix, this document's "actual minimum" for Level 3 changes from 1 to 3 and the competition pitch should be updated. Source code was not changed by this review.
-2. **Presentation wiring and duplicate fallback labels.** `src/presentation/renderer.js` reads the engine level titles through `controllerToPresentationState`, but `src/presentation/ui.js` still has static `DEFAULT_LEVELS` using older names (`first-spark`, `frost-fair`, `longest-night`), settings, and objectives. Those modules are not imported by `src/main.js`. Decide which interface is final, wire it, and align or remove the stale fallback labels. They were not modified here because presentation modules are outside this review's edit scope.
-3. **Stage Demo hook.** The 30-second pitch wants to jump into the Level 3 final attempt with three echo logs preloaded. No such mode exists. Decide whether OpenCode adds a small presentation-only preload hook or whether the team records the real final attempt and edits the clip. Default: record the clip.
-4. **Missing engine hooks for extra UI.** Pause, room restart, echo deletion, direct level select, and touch-friendly commands are not in `GameController`. Decide whether any are worth engine changes. Default: ship the minimal phase flow plus presentation polish; cut room restart and level select unless there is spare time. Never show dead buttons.
-5. **Visual pacing for a turn-based game.** There is no fixed tick duration. Choose the interpolation speed and cancel behavior for rapid commands, and test both slow planners and fast key repeaters. Recommended target: 0.12–0.18 seconds per step for normal input, accelerated or snapped when commands arrive faster; never queue input behind animation.
-6. **Audio wiring and source.** The procedural audio module exists but is not wired into `src/main.js`. Confirm the final music source, browser audio unlock, volume controls, and how the victory phrase aligns with the `solved → Finish → complete` flow. Default: original short carol-waltz and small SFX set, unlocked on the first click or key press.
-7. **Hint experience.** Each level already has one built-in hint shown in the current HTML view. Decide whether optional whisper nudges and a Hint key are worth UI work. They are not engine behavior.
-8. **Real browser review.** The engine tests and build can be run without a browser. The final look, responsive layout, audio behavior, and the wired presentation flow still need an actual browser pass before judging.
+1. **Level 3 corridor shortcut (critical).** The map in `src/game/levels.js` allows the tree to be reached in 15 ticks with one echo, bypassing gates 2 and 3, plates B and C, and lantern K. Recommended fix: make row 6, columns 5–8 into walls (or an equivalent barrier), then verify that the 31-tick reference route still passes and the 15-tick shortcut fails. After the fix, this document's "actual minimum" for Level 3 changes from 1 to 3. Also fix the related claims: the UI currently shows Level 3 par as 3 echoes and the automated test name says the reference solution "needs three echoes"; both should be true only after the map is fixed. Source code was not changed by this review.
+2. **Presentation copy and unused fallback labels.** The current app passes engine-built `UI_LEVELS` into `createGameUI`, so the live app shows *The First Echo*, *Two Hands*, and *The Lantern in the Grove*. The static `DEFAULT_LEVELS` in `src/presentation/ui.js` still contains older names (`first-spark`, `frost-fair`, `longest-night`) and should not be used without updating. Also, How to Play and one touch label still say "beat" for a turn/tick. Update that copy to "turn" when presentation edits are allowed. These files were not modified by this review.
+3. **Stage Demo hook.** The 30-second pitch wants to jump into the Level 3 final attempt with three echo logs preloaded. No such mode exists. `Select Level` starts Level 3 fresh with zero echoes, not preloaded. Decide whether OpenCode adds a small presentation-only preload hook or whether the team records the real final attempt and edits the clip. Default: record the clip.
+4. **Remaining presentation gaps.** Pause/resume, room restart, level select, return to title, hint toggle, mute, touch controls, and guided tutorial are wired. Still absent are a manual Reduce Motion toggle, separate Music/Effects/Ambience sliders, a Full Screen button, single-echo deletion, and a Stage Demo hook. Decide whether any are worth adding before the event. Default: keep the OS reduced-motion support and single mute, skip the rest, and never show dead buttons.
+5. **Visual pacing for a turn-based game.** There is no fixed tick duration. Choose the interpolation speed and cancel behavior for rapid commands, and test both slow planners and fast key repeaters. Recommended target: about 0.12–0.18 seconds per step for normal input, accelerated or snapped when commands arrive faster; never queue input behind animation.
+6. **Audio source and balance.** The procedural Web Audio module is wired and starts ambient audio on load. Confirm whether the event build keeps the procedural score or adds a composed carol theme, verify browser audio unlock on the judging machine, and tune the mix so `levelComplete` and `victory` cues land with the visual celebration after **Light the Star**. Separate volume sliders remain proposed.
+7. **Hint and tutorial experience.** Pressing **H** or the hint button toggles the current level's one built-in hint. The first Play may auto-start a skippable Guided Tour. Decide whether optional contextual whisper nudges are worth building; they are not automatic engine triggers. For timed demos, pre-dismiss the tour.
+8. **Real browser review.** Engine and presentation-adapter tests plus the production build can pass without a browser. The final Canvas look, responsive layout, touch behavior, guided tour, audio unlock and mix, and the full title-to-victory click path still need an actual browser pass before judging.
 9. **Language.** All captions and hints here are written in simple English. If the event needs another language, the whisper strip and fonts must be checked for length. Recommended default: English only, with short lines that are easy to translate later.
 
 ---
