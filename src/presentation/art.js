@@ -1603,3 +1603,154 @@ export function drawLanternSwitch(ctx, cx, cy, size, latched, time, reducedMotio
 
   ctx.restore();
 }
+
+/** Musical note palettes for Echo Choir Christmas bells. */
+export const BELL_STYLES = Object.freeze({
+  C: { color: '#f8c85a', core: '#fff7d4', deep: '#a36c1c', rim: '#ffe9a6' },
+  G: { color: '#7ce8ff', core: '#ebfdff', deep: '#1e6e9c', rim: '#bdf5ff' },
+  E: { color: '#ff9eb2', core: '#fff0f3', deep: '#9e3e58', rim: '#ffd1dc' },
+});
+
+export function getBellStyle(note = 'C') {
+  const key = String(note || 'C').toUpperCase();
+  return BELL_STYLES[key] || BELL_STYLES.C;
+}
+
+/**
+ * Draw a magical Christmas chime bell for The Echo Choir level.
+ * Shows an ornate golden/tinted bell, crimson ribbon bow, swinging clapper,
+ * glowing halo, optional "next note" pulse ring, and a crisp C / G / E label.
+ */
+export function drawMusicalBell(ctx, cx, cy, size, state = {}) {
+  const {
+    note = 'C',
+    time = 0,
+    swing = 0,
+    isLit = false,
+    isNext = false,
+    reducedMotion = false,
+  } = state;
+
+  const upperNote = String(note || 'C').toUpperCase();
+  const style = getBellStyle(upperNote);
+  const t = reducedMotion ? 0 : time;
+  const pulse = reducedMotion ? 1 : 0.86 + 0.14 * Math.sin(t * 4.2);
+  const swingAngle = reducedMotion ? 0 : Math.sin(t * 22) * swing * 0.32;
+
+  ctx.save();
+
+  // Floor magical glow halo
+  const haloAlpha = isLit ? 0.44 : (isNext ? 0.36 * pulse : 0.20 + swing * 0.4);
+  const haloR = size * (isNext ? 0.80 : 0.68);
+  const halo = ctx.createRadialGradient(cx, cy + size * 0.02, size * 0.06, cx, cy + size * 0.02, haloR);
+  halo.addColorStop(0, hexToRgba(style.color, haloAlpha));
+  halo.addColorStop(0.55, hexToRgba(style.color, haloAlpha * 0.35));
+  halo.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = halo;
+  ctx.beginPath();
+  ctx.arc(cx, cy + size * 0.02, haloR, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Soft dashed guiding ring under the next bell to play
+  if (isNext) {
+    ctx.save();
+    ctx.translate(cx, cy + size * 0.08);
+    ctx.strokeStyle = hexToRgba(style.rim, 0.85 * pulse);
+    ctx.lineWidth = 2;
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ctx.ellipse(0, 0, size * 0.41 * pulse, size * 0.30 * pulse, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Contact shadow
+  ctx.fillStyle = 'rgba(5, 10, 24, 0.38)';
+  ctx.beginPath();
+  ctx.ellipse(cx, cy + size * 0.25, size * 0.24, size * 0.08, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Bell body pivoted from its top crown loop
+  const pivotY = cy - size * 0.26;
+  ctx.save();
+  ctx.translate(cx, pivotY);
+  ctx.rotate(swingAngle);
+
+  const bw = size * 0.48;
+  const bh = size * 0.44;
+
+  // Brass hanging loop
+  ctx.strokeStyle = style.rim;
+  ctx.lineWidth = Math.max(1.8, size * 0.036);
+  ctx.beginPath();
+  ctx.arc(0, -size * 0.03, size * 0.07, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Clapper (peeking out from under bell mouth)
+  ctx.fillStyle = isLit || swing > 0.05 ? style.core : PALETTE.brassLight;
+  ctx.beginPath();
+  ctx.arc(Math.sin(swingAngle * 2) * size * 0.03, bh + size * 0.02, Math.max(3, size * 0.068), 0, Math.PI * 2);
+  ctx.fill();
+
+  // Flared Christmas bell silhouette
+  const dome = ctx.createLinearGradient(-bw * 0.55, 0, bw * 0.55, bh);
+  dome.addColorStop(0, style.core);
+  dome.addColorStop(0.28, style.color);
+  dome.addColorStop(0.82, style.deep);
+  dome.addColorStop(1, '#261a12');
+  ctx.fillStyle = dome;
+  ctx.beginPath();
+  ctx.moveTo(-bw * 0.22, bh * 0.14);
+  ctx.quadraticCurveTo(0, -bh * 0.06, bw * 0.22, bh * 0.14);
+  ctx.bezierCurveTo(bw * 0.34, bh * 0.42, bw * 0.38, bh * 0.72, bw * 0.56, bh * 0.94);
+  ctx.quadraticCurveTo(0, bh * 1.12, -bw * 0.56, bh * 0.94);
+  ctx.bezierCurveTo(-bw * 0.38, bh * 0.72, -bw * 0.34, bh * 0.42, -bw * 0.22, bh * 0.14);
+  ctx.closePath();
+  ctx.fill();
+
+  // Bright rim outline
+  ctx.strokeStyle = isLit || isNext ? style.core : style.rim;
+  ctx.lineWidth = Math.max(1.2, size * 0.026);
+  ctx.stroke();
+
+  // Specular frosty highlight arc on left side of bell
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.56)';
+  ctx.lineWidth = Math.max(1.3, size * 0.032);
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(-bw * 0.14, bh * 0.24);
+  ctx.quadraticCurveTo(-bw * 0.22, bh * 0.54, -bw * 0.32, bh * 0.78);
+  ctx.stroke();
+
+  // Small festive crimson bow & holly berries at bell crown
+  ctx.fillStyle = '#c93448';
+  ctx.beginPath();
+  ctx.ellipse(-size * 0.09, bh * 0.08, size * 0.085, size * 0.048, -0.35, 0, Math.PI * 2);
+  ctx.ellipse(size * 0.09, bh * 0.08, size * 0.085, size * 0.048, 0.35, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#f8d77a';
+  ctx.beginPath();
+  ctx.arc(0, bh * 0.08, Math.max(2.2, size * 0.042), 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.restore();
+
+  // Crisp note crest badge below bell so players identify C / G / E instantly
+  const badgeY = cy + size * 0.30;
+  const badgeR = Math.max(9, size * 0.165);
+  ctx.fillStyle = isLit ? style.color : 'rgba(9, 19, 38, 0.90)';
+  ctx.strokeStyle = isLit || isNext ? style.core : style.color;
+  ctx.lineWidth = isNext ? 2 : 1.4;
+  ctx.beginPath();
+  ctx.arc(cx, badgeY, badgeR, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = isLit ? '#161412' : style.core;
+  ctx.font = `800 ${Math.max(10, Math.round(size * 0.19))}px "Segoe UI", system-ui, sans-serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(upperNote, cx, badgeY + 0.5);
+
+  ctx.restore();
+}

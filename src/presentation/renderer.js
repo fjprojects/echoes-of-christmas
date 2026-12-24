@@ -16,6 +16,7 @@ import {
   drawGreatEverlight,
   drawLanternSwitch,
   drawLinkThread,
+  drawMusicalBell,
   drawNell,
   drawPressurePlate,
   drawRoundedRect,
@@ -24,6 +25,7 @@ import {
   drawTreeTile,
   drawTwinklingStars,
   drawWallTile,
+  getBellStyle,
   getEchoTint,
   getLinkStyle,
   seededRandom,
@@ -69,6 +71,18 @@ export function controllerToPresentationState(controller) {
     latched: Boolean(world?.latches?.[sw.id]),
   }));
 
+  const bells = (level.bells || []).map((b) => ({
+    id: b.id,
+    note: String(b.note || b.id).toUpperCase(),
+    x: b.x,
+    y: b.y,
+  }));
+
+  const melody = Array.isArray(level.melody)
+    ? level.melody.map((note) => String(note).toUpperCase())
+    : [];
+  const melodyProgress = Number.isInteger(sim.melodyProgress) ? sim.melodyProgress : 0;
+
   const gates = (level.gates || []).map((g) => ({
     id: g.id,
     x: g.x,
@@ -76,6 +90,7 @@ export function controllerToPresentationState(controller) {
     linkId: g.id,
     requiresPlates: g.requiresPlates || [],
     requiresSwitches: g.requiresSwitches || [],
+    ...(g.requiresMelody === true ? { requiresMelody: true } : {}),
     open: Boolean(world?.gates?.[g.id]),
     closingSoon: false,
   }));
@@ -105,6 +120,9 @@ export function controllerToPresentationState(controller) {
       ? Math.min(3, (levelIndex ?? 0) + 1)
       : (levelIndex ?? 0);
 
+  const recording = Array.isArray(controller.recording) ? controller.recording : [];
+  const canRewind = screen === 'playing' && recording.length > 0;
+
   return {
     screen,
     levelIndex: levelIndex ?? 0,
@@ -115,6 +133,7 @@ export function controllerToPresentationState(controller) {
     hint: level.hint || '',
     treeTier,
     turn: tick ?? 0,
+    canRewind,
     minEchoes: Math.max(1, (levelIndex ?? 0) + 1),
     gridWidth: level.cols,
     gridHeight: level.rows,
@@ -125,6 +144,9 @@ export function controllerToPresentationState(controller) {
     echoes,
     plates,
     switches,
+    bells,
+    melody,
+    melodyProgress,
     gates,
   };
 }
@@ -137,6 +159,9 @@ const DEFAULT_TITLE_STATE = {
   echoes: [],
   plates: [],
   switches: [],
+  bells: [],
+  melody: [],
+  melodyProgress: 0,
   gates: [],
 };
 
@@ -189,6 +214,9 @@ function normalizeState(raw) {
 
   const plates = Array.isArray(raw.plates) ? raw.plates : derivedPlates;
   const switches = Array.isArray(raw.switches) ? raw.switches : [];
+  const bells = Array.isArray(raw.bells) ? raw.bells : [];
+  const melody = Array.isArray(raw.melody) ? raw.melody.map((n) => String(n).toUpperCase()) : [];
+  const melodyProgress = Number.isInteger(raw.melodyProgress) ? Math.max(0, raw.melodyProgress) : 0;
   const gates = Array.isArray(raw.gates) ? raw.gates : derivedGates;
   const echoes = Array.isArray(raw.echoes) ? raw.echoes : [];
 
@@ -238,6 +266,7 @@ function normalizeState(raw) {
   const styledGates = gates.map((g, i) => {
     const reqPlates = Array.isArray(g.requiresPlates) ? g.requiresPlates.map(String) : [];
     const reqSwitches = Array.isArray(g.requiresSwitches) ? g.requiresSwitches.map(String) : [];
+    const requiresMelody = g.requiresMelody === true;
     const primaryLink = reqPlates[0] ?? reqSwitches[0] ?? String(g.linkId ?? g.id ?? 'a');
     const idx = linkOrder.get(primaryLink) ?? i;
     return {
@@ -247,9 +276,23 @@ function normalizeState(raw) {
       linkId: primaryLink,
       requiresPlates: reqPlates,
       requiresSwitches: reqSwitches,
+      requiresMelody,
       open: !!(g.open ?? g.isOpen),
       closingSoon: !!(g.closingSoon ?? g.flicker),
-      style: getLinkStyle(idx, g),
+      style: requiresMelody && reqPlates.length === 0 && reqSwitches.length === 0
+        ? { color: '#ffd166', glow: 'rgba(255, 209, 102, 0.55)', glyph: 'bell', pips: melody.length || 3 }
+        : getLinkStyle(idx, g),
+    };
+  });
+
+  const styledBells = bells.map((b, i) => {
+    const note = String(b.note ?? b.id ?? 'C').toUpperCase();
+    return {
+      id: b.id ?? `bell-${i}`,
+      note,
+      x: b.x ?? 0,
+      y: b.y ?? 0,
+      style: getBellStyle(note),
     };
   });
 
@@ -274,6 +317,9 @@ function normalizeState(raw) {
     })),
     plates: styledPlates,
     switches: styledSwitches,
+    bells: styledBells,
+    melody,
+    melodyProgress,
     gates: styledGates,
   };
 }
@@ -319,10 +365,13 @@ export function createRenderer(canvas, options = {}) {
   const actorVisuals = new Map();
   const plateAnim = new Map(); // id -> 0..1 depressed
   const gateAnim = new Map();  // id -> 0..1 open progress
+  const bellSwing = new Map(); // id -> 0..1 swing energy
   let prevEchoCount = 0;
   let prevLevelKey = '';
   let prevPlateStates = new Map();
   let prevGateStates = new Map();
+  let prevActorCoords = new Map();
+  let prevMelodyProgress = 0;
 
   let victoryGlow = 0;
   let targetVictoryGlow = 0;
@@ -489,8 +538,11 @@ export function createRenderer(canvas, options = {}) {
       actorVisuals.clear();
       plateAnim.clear();
       gateAnim.clear();
+      bellSwing.clear();
       prevPlateStates.clear();
       prevGateStates.clear();
+      prevActorCoords.clear();
+      prevMelodyProgress = next.melodyProgress ?? 0;
       prevEchoCount = next.echoes.length;
       effects.clearGameplayTrails();
     }
@@ -561,6 +613,51 @@ export function createRenderer(canvas, options = {}) {
       prevGateStates.set(g.id, g.open);
       if (!gateAnim.has(g.id)) gateAnim.set(g.id, g.open ? 1 : 0);
     }
+
+    // Auto-detect bell rings & melody progress transitions for visual ripples
+    if (!levelChanged && next.bells.length > 0 && next.gridWidth > 0) {
+      const nextActors = new Map();
+      if (next.player) nextActors.set('player', `${next.player.x},${next.player.y}`);
+      next.echoes.forEach((echo, idx) => {
+        nextActors.set(String(echo.id ?? `echo-${idx}`), `${echo.x},${echo.y}`);
+      });
+
+      const bellAtCoord = new Map(next.bells.map((b) => [`${b.x},${b.y}`, b]));
+      const rungThisSync = new Set();
+      for (const [id, coord] of nextActors.entries()) {
+        const prevCoord = prevActorCoords.get(id);
+        if (prevCoord !== undefined && prevCoord !== coord) {
+          const bell = bellAtCoord.get(coord);
+          if (bell && !rungThisSync.has(bell.id)) {
+            rungThisSync.add(bell.id);
+            bellSwing.set(bell.id, 1);
+            const bp = tileToWorld(bell.x, bell.y);
+            effects.spawnBellRipple(bp.x, bp.y, bell.style.color);
+          }
+        }
+      }
+      prevActorCoords = nextActors;
+
+      const curProg = next.melodyProgress ?? 0;
+      const melodyGate = next.gates.find((g) => g.requiresMelody);
+      if (melodyGate && curProg !== prevMelodyProgress) {
+        const gp = tileToWorld(melodyGate.x, melodyGate.y);
+        if (next.melody.length > 0 && curProg >= next.melody.length && prevMelodyProgress < next.melody.length) {
+          effects.spawnMelodyCompleteBloom(gp.x, gp.y);
+        } else if (curProg < prevMelodyProgress && prevMelodyProgress > 0) {
+          effects.spawnMelodyResetWave(gp.x, gp.y);
+        }
+      }
+      prevMelodyProgress = curProg;
+    } else if (next.bells.length > 0) {
+      const initActors = new Map();
+      if (next.player) initActors.set('player', `${next.player.x},${next.player.y}`);
+      next.echoes.forEach((echo, idx) => {
+        initActors.set(String(echo.id ?? `echo-${idx}`), `${echo.x},${echo.y}`);
+      });
+      prevActorCoords = initActors;
+      prevMelodyProgress = next.melodyProgress ?? 0;
+    }
   }
 
   /**
@@ -588,6 +685,13 @@ export function createRenderer(canvas, options = {}) {
       case 'gateToggle': {
         const pt = tileToWorld(payload.x ?? 0, payload.y ?? 0);
         effects.spawnGateBurst(pt.x, pt.y, payload.open !== false, payload.color || '#f6c453');
+        break;
+      }
+      case 'bellRung': {
+        if (payload.bellId !== undefined) bellSwing.set(payload.bellId, 1);
+        const pt = tileToWorld(payload.x ?? 0, payload.y ?? 0);
+        const bStyle = getBellStyle(payload.note);
+        effects.spawnBellRipple(pt.x, pt.y, bStyle.color);
         break;
       }
       case 'levelComplete': {
@@ -650,6 +754,13 @@ export function createRenderer(canvas, options = {}) {
       gateAnim.set(g.id, cur + (target - cur) * Math.min(1, dt * 8.5));
     }
 
+    // Decay bell swing oscillations
+    for (const [id, energy] of bellSwing.entries()) {
+      const nextEnergy = Math.max(0, energy - dt * 1.45);
+      if (nextEnergy <= 0.001) bellSwing.delete(id);
+      else bellSwing.set(id, nextEnergy);
+    }
+
     effects.update(dt, elapsed);
   }
 
@@ -701,6 +812,17 @@ export function createRenderer(canvas, options = {}) {
           const sw = switchById.get(String(sid));
           if (sw) drawLinkThread(ctx, tileToWorld(sw.x, sw.y), gPos, sw.style, sw.latched, elapsed, reducedMotion);
         }
+        if (g.requiresMelody && state.bells?.length) {
+          const completedNotes = new Set(state.melody.slice(0, state.melodyProgress));
+          for (const b of state.bells) {
+            drawLinkThread(ctx, tileToWorld(b.x, b.y), gPos, b.style, completedNotes.has(b.note), elapsed, reducedMotion);
+          }
+        }
+      } else if (g.requiresMelody && state.bells?.length) {
+        const completedNotes = new Set(state.melody.slice(0, state.melodyProgress));
+        for (const b of state.bells) {
+          drawLinkThread(ctx, tileToWorld(b.x, b.y), gPos, b.style, completedNotes.has(b.note), elapsed, reducedMotion);
+        }
       } else {
         for (const p of state.plates) {
           if (p.linkId === g.linkId) {
@@ -720,6 +842,23 @@ export function createRenderer(canvas, options = {}) {
     for (const sw of state.switches || []) {
       const st = tileToWorld(sw.x, sw.y);
       drawLanternSwitch(ctx, st.x, st.y, tileSize, sw.latched, elapsed, reducedMotion);
+    }
+
+    // 3c. Echo Choir musical bells (drawn on their exact grid squares)
+    const melody = state.melody || [];
+    const progress = state.melodyProgress ?? 0;
+    const completedSet = new Set(melody.slice(0, progress));
+    const nextNote = progress < melody.length ? melody[progress] : null;
+    for (const b of state.bells || []) {
+      const bt = tileToWorld(b.x, b.y);
+      drawMusicalBell(ctx, bt.x, bt.y, tileSize, {
+        note: b.note,
+        time: elapsed,
+        swing: bellSwing.get(b.id) ?? 0,
+        isLit: completedSet.has(b.note),
+        isNext: nextNote === b.note,
+        reducedMotion,
+      });
     }
 
     // 4. Star Socket exit

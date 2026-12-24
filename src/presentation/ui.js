@@ -5,41 +5,16 @@
  * Supports optional injection of:
  *   - `@formkit/auto-animate` via `options.autoAnimate` (or globalThis.__ECHOES_AUTO_ANIMATE__)
  *   - `driver.js` via `options.driver` (or globalThis.driver?.js?.driver)
- * Includes polished built-in animation & spotlight tutorial fallbacks when absent.
+ * Includes built-in animation & spotlight tutorial fallbacks when absent.
  */
 
-const DEFAULT_LEVELS = Object.freeze([
-  {
-    index: 0,
-    id: 'first-spark',
-    name: 'The First Spark',
-    subtitle: 'Village Square',
-    treeTier: 1,
-    minEchoes: 1,
-    idea: 'You stay. I go.',
-    objective: 'Guide an echo onto the brass plate, then reach the Star Socket.',
-  },
-  {
-    index: 1,
-    id: 'frost-fair',
-    name: 'The Frost Fair',
-    subtitle: 'Market Lane',
-    treeTier: 2,
-    minEchoes: 2,
-    idea: 'You hold the first door. I will hold the second.',
-    objective: 'Relay two echoes through matching plates to open the lane.',
-  },
-  {
-    index: 2,
-    id: 'longest-night',
-    name: 'The Longest Night',
-    subtitle: 'Tree Courtyard',
-    treeTier: 3,
-    minEchoes: 3,
-    idea: 'Hold this door for me. Then let it close behind us.',
-    objective: 'Coordinate three echoes to crown The Great Everlight.',
-  },
-]);
+import {
+  BUILD_ID,
+  PROTOTYPE_ID,
+  formatPrototypeLabel,
+  formatRunReport,
+  normalizeBuildId,
+} from './buildInfo.js';
 
 const TUTORIAL_STORAGE_KEY = 'echoes-of-christmas-tutorial-seen';
 
@@ -50,10 +25,10 @@ const ICONS = {
   soundOn: `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M4 9v6h4l5 4V5L8 9H4z"/><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/></svg>`,
   soundOff: `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M4 9v6h4l5 4V5L8 9H4z"/><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M16.5 9.5l5 5M21.5 9.5l-5 5"/></svg>`,
   help: `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M9.6 9.3a2.6 2.6 0 1 1 3.7 2.4c-.9.4-1.3 1-1.3 2"/><circle cx="12" cy="17.2" r="1" fill="currentColor"/></svg>`,
-  restart: `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M4 12a8 8 0 1 0 2.3-5.6L4 8.7M4 4v4.7h4.7"/></svg>`,
   move: `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 3l3 4H9l3-4zm0 18l-3-4h6l-3 4zM3 12l4-3v6l-4-3zm18 0l-4 3V9l4 3z"/></svg>`,
   wait: `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.9"/><path fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" d="M12 7.5V12l3.2 2"/></svg>`,
   plate: `<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="1.9"/><circle cx="12" cy="12" r="4" fill="currentColor" opacity="0.75"/></svg>`,
+  copy: `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" d="M6 15H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v1"/></svg>`,
   treeMini: (tier = 0) => {
     const t1 = tier >= 1 ? '#ffd875' : 'rgba(180,206,240,0.22)';
     const t2 = tier >= 2 ? '#ffd875' : 'rgba(180,206,240,0.22)';
@@ -81,6 +56,13 @@ function escapeHtml(str) {
     .replaceAll("'", '&#39;');
 }
 
+function isDuplicateLevelLabel(text, levelNumber) {
+  const cleaned = String(text ?? '').trim();
+  if (!cleaned) return true;
+  if (/^level\s*\d+$/i.test(cleaned)) return true;
+  return cleaned.toLowerCase() === `level ${levelNumber}`.toLowerCase();
+}
+
 function loadTutorialSeen() {
   try {
     return window.localStorage?.getItem(TUTORIAL_STORAGE_KEY) === '1';
@@ -102,32 +84,68 @@ function getTutorialSteps() {
     {
       element: '[data-tut="move"]',
       popover: {
-        title: '1. Move on the Beat',
-        description: 'Use the Arrow keys or WASD (or the on-screen D-pad) to guide Nell one tile at a time through Mistlewick.',
+        title: '1. Move',
+        description: 'Use the arrow keys or WASD to walk one step at a time.',
       },
     },
     {
       element: '[data-tut="wait"]',
       popover: {
-        title: '2. Pause & Wait',
-        description: 'Press Space to hold still for a beat. Waiting lets your past echoes catch up or hold a brass gate open longer.',
+        title: '2. Wait',
+        description: 'Press Space to stay still for one turn while your echoes move.',
       },
     },
     {
       element: '[data-tut="rewind"]',
       popover: {
-        title: '3. Fold Time (Rewind)',
-        description: 'Press R (or tap the Frost Bell) to rewind. Your previous run becomes a Frost Echo that repeats every step you took.',
+        title: '3. Rewind',
+        description: 'Press R or click Rewind to go back to the start. Your last walk stays behind as a glowing echo.',
       },
     },
     {
       element: '[data-tut="echoes"]',
       popover: {
-        title: '4. Echoes & Pressure Plates',
-        description: 'Every glowing Frost Echo can stand on a brass pressure plate to unlock its matching stained-glass gate — even after you rewind again!',
+        title: '4. Echoes and Plates',
+        description: 'Your echoes repeat every step you took. Leave them on plates to hold gates open for you.',
       },
     },
   ];
+}
+
+async function copyTextToClipboard(text) {
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // Fall through to legacy textarea copy.
+    }
+  }
+
+  try {
+    if (typeof document === 'undefined') return false;
+    const area = document.createElement('textarea');
+    area.value = text;
+    area.setAttribute('readonly', '');
+    area.style.position = 'fixed';
+    area.style.left = '-9999px';
+    area.style.top = '0';
+    document.body.appendChild(area);
+    area.select();
+    area.setSelectionRange(0, text.length);
+    const ok = typeof document.execCommand === 'function' && document.execCommand('copy');
+    area.remove();
+    return Boolean(ok);
+  } catch {
+    return false;
+  }
+}
+
+function buildProtoBadgeHtml(protoLabel, buildId, extraClass = '') {
+  const srText = buildId === 'LOCAL'
+    ? `Prototype ${PROTOTYPE_ID}, local build`
+    : `Prototype ${PROTOTYPE_ID}, build ${buildId}`;
+  return `<span class="eoc-proto-label ${extraClass}" aria-label="${escapeHtml(srText)}">${escapeHtml(protoLabel)}</span>`;
 }
 
 export function createGameUI(root, options = {}) {
@@ -135,9 +153,10 @@ export function createGameUI(root, options = {}) {
     throw new Error('createGameUI requires a valid container HTMLElement');
   }
 
-  const levels = Array.isArray(options.levels) && options.levels.length > 0
-    ? options.levels
-    : DEFAULT_LEVELS;
+  // Levels are supplied by the game engine; never duplicate level manifests here.
+  const levels = Array.isArray(options.levels) ? options.levels : [];
+  const buildId = options.buildId !== undefined ? normalizeBuildId(options.buildId) : BUILD_ID;
+  const protoLabel = formatPrototypeLabel(buildId);
 
   const autoAnimateFn = options.autoAnimate
     || (typeof globalThis !== 'undefined' ? globalThis.__ECHOES_AUTO_ANIMATE__ : null);
@@ -163,25 +182,35 @@ export function createGameUI(root, options = {}) {
   let state = {
     screen: 'title',
     levelIndex: 0,
-    levelName: levels[0].name,
-    levelSubtitle: levels[0].subtitle,
-    objective: levels[0].objective,
+    levelName: levels[0]?.name || '',
+    levelSubtitle: levels[0]?.subtitle || '',
+    objective: levels[0]?.objective || '',
     hint: '',
     treeTier: 0,
     turn: 0,
+    canRewind: false,
     minEchoes: 1,
     echoes: [],
+    melody: [],
+    melodyProgress: 0,
     stats: { totalTurns: 0, totalEchoes: 0, completedLevels: [] },
   };
   let modalView = null; // null | 'levelSelect' | 'instructions'
   let muted = !!options.muted;
   let activeTutorialCleanup = null;
   let autoAnimateControllers = [];
-  let keyHighlightTimer = null;
+  const keyHighlightTimers = new Map();
+  let copyStatusText = '';
+  let copyFallbackText = '';
+  let copyResetTimer = null;
+  let melodyResetTimer = null;
+  let melodyResetNotice = '';
+  let choirIntroDismissed = false;
   let lastEchoCount = -1;
   let lastTurn = -1;
+  let lastLevelIndex = -1;
+  let lastMelodyProgress = 0;
   let lastModalView = null;
-  let lastScreen = null;
 
   // Build persistent shell so AutoAnimate & focus remain stable across updates
   root.classList.add('eoc-ui-root');
@@ -189,22 +218,23 @@ export function createGameUI(root, options = {}) {
     <div class="eoc-hud" data-role="hud" aria-label="Game status">
       <div class="eoc-hud-left">
         <div class="eoc-glass eoc-level-badge">
-          <div class="eoc-tree-progress" data-role="tree-progress" aria-label="Great Everlight progress"></div>
+          <div class="eoc-tree-progress" data-role="tree-progress" aria-label="Tree light progress"></div>
           <div class="eoc-level-text">
-            <span class="eoc-kicker" data-role="level-subtitle">Village Square</span>
-            <h2 class="eoc-level-title" data-role="level-title">The First Spark</h2>
+            <span class="eoc-kicker" data-role="level-subtitle">Level 1</span>
+            <h2 class="eoc-level-title" data-role="level-title"></h2>
           </div>
         </div>
         <div class="eoc-glass eoc-objective" data-role="objective" aria-live="polite"></div>
+        <div class="eoc-hud-proto">${buildProtoBadgeHtml(protoLabel, buildId)}</div>
       </div>
 
       <div class="eoc-hud-right">
-        <div class="eoc-glass eoc-stat-pill" aria-label="Turn count">
-          <span class="eoc-stat-label">Turn</span>
+        <div class="eoc-glass eoc-stat-pill" aria-label="Turns taken">
+          <span class="eoc-stat-label">Turns</span>
           <span class="eoc-stat-value" data-role="turn-count">0</span>
         </div>
 
-        <div class="eoc-glass eoc-echo-panel" data-tut="echoes" aria-label="Echo choir">
+        <div class="eoc-glass eoc-echo-panel" data-tut="echoes" aria-label="Active echoes">
           <div class="eoc-echo-header">
             <span class="eoc-stat-label">Echoes</span>
             <span class="eoc-stat-value" data-role="echo-count">0</span>
@@ -213,20 +243,31 @@ export function createGameUI(root, options = {}) {
         </div>
 
         <div class="eoc-hud-actions">
-          <button type="button" class="eoc-icon-btn" data-action="hint" aria-label="Show hint or tutorial" title="Hint (H)">${ICONS.help}</button>
-          <button type="button" class="eoc-icon-btn" data-action="mute" aria-label="Toggle sound" aria-pressed="false" title="Mute / Unmute">${ICONS.soundOn}</button>
+          <button type="button" class="eoc-icon-btn" data-action="hint" aria-label="Show or hide hint" title="Hint (H)">${ICONS.help}</button>
+          <button type="button" class="eoc-icon-btn" data-action="mute" aria-label="Toggle sound" aria-pressed="false" title="Mute (M)">${ICONS.soundOn}</button>
           <button type="button" class="eoc-icon-btn" data-action="pause" aria-label="Pause game" title="Pause (Esc)">${ICONS.pause}</button>
         </div>
       </div>
     </div>
 
     <div class="eoc-bottom-dock" data-role="bottom-dock">
+      <div class="eoc-choir-intro" data-role="choir-intro" hidden aria-label="Echo Choir introduction">
+        <div class="eoc-choir-intro-lines">
+          <p><strong>Your goal:</strong> Play C, then G, then E to open the gate.</p>
+          <p><strong>Your echo:</strong> A ghost that repeats what you did in your last try.</p>
+          <p><strong>How to win:</strong> Work with your ghost to play the bells in the right order.</p>
+        </div>
+        <button type="button" class="eoc-btn eoc-btn-primary eoc-btn-sm" data-action="dismiss-choir-intro">Got It</button>
+      </div>
+
+      <div class="eoc-glass eoc-melody-bar" data-role="melody-bar" hidden aria-live="polite" aria-label="Melody progress"></div>
+
       <div class="eoc-whisper" data-role="whisper" aria-live="polite"></div>
 
       <div class="eoc-controls-bar">
-        <div class="eoc-glass eoc-key-strip" aria-label="Keyboard controls">
+        <div class="eoc-glass eoc-key-strip" aria-label="Keyboard shortcuts">
           <span class="eoc-key-group" data-tut="move" data-key="move">
-            <kbd>WASD</kbd><kbd>↑↓←→</kbd><span>Move</span>
+            <kbd>WASD</kbd><kbd>Arrows</kbd><span>Move</span>
           </span>
           <span class="eoc-key-group" data-tut="wait" data-key="wait">
             <kbd>Space</kbd><span>Wait</span>
@@ -235,27 +276,30 @@ export function createGameUI(root, options = {}) {
             <kbd>R</kbd><span>Rewind</span>
           </span>
           <span class="eoc-key-group" data-key="restart">
-            <kbd>⌫</kbd><span>Restart</span>
+            <kbd>Backspace</kbd><span>Restart</span>
           </span>
           <span class="eoc-key-group" data-key="hint">
             <kbd>H</kbd><span>Hint</span>
+          </span>
+          <span class="eoc-key-group" data-key="mute">
+            <kbd>M</kbd><span>Mute</span>
           </span>
           <span class="eoc-key-group" data-key="pause">
             <kbd>Esc</kbd><span>Pause</span>
           </span>
         </div>
 
-        <button type="button" class="eoc-bell-btn" data-action="rewind" aria-label="Rewind time and create a frost echo">
+        <button type="button" class="eoc-bell-btn" data-action="rewind" aria-label="Rewind and leave an echo" disabled>
           <span class="eoc-bell-icon">${ICONS.bell}</span>
           <span>Rewind</span>
         </button>
       </div>
 
-      <div class="eoc-touch-pad" aria-label="Touch movement controls">
+      <div class="eoc-touch-pad" aria-label="Touch controls">
         <button type="button" class="eoc-dpad-btn" data-dir="up" aria-label="Move up">▲</button>
         <div class="eoc-dpad-mid">
           <button type="button" class="eoc-dpad-btn" data-dir="left" aria-label="Move left">◀</button>
-          <button type="button" class="eoc-dpad-btn eoc-dpad-wait" data-dir="wait" aria-label="Wait one beat">•</button>
+          <button type="button" class="eoc-dpad-btn eoc-dpad-wait" data-dir="wait" aria-label="Wait one turn">•</button>
           <button type="button" class="eoc-dpad-btn" data-dir="right" aria-label="Move right">▶</button>
         </div>
         <button type="button" class="eoc-dpad-btn" data-dir="down" aria-label="Move down">▼</button>
@@ -275,10 +319,13 @@ export function createGameUI(root, options = {}) {
   const elTurnCount = root.querySelector('[data-role="turn-count"]');
   const elEchoCount = root.querySelector('[data-role="echo-count"]');
   const elEchoPips = root.querySelector('[data-role="echo-pips"]');
+  const elChoirIntro = root.querySelector('[data-role="choir-intro"]');
+  const elMelodyBar = root.querySelector('[data-role="melody-bar"]');
   const elWhisper = root.querySelector('[data-role="whisper"]');
   const elOverlayHost = root.querySelector('[data-role="overlay-host"]');
   const elTutorialHost = root.querySelector('[data-role="tutorial-host"]');
   const btnMute = root.querySelector('[data-action="mute"]');
+  const btnRewind = root.querySelector('.eoc-bell-btn[data-action="rewind"]');
 
   // Attach @formkit/auto-animate to appropriate DOM containers (never Canvas!)
   if (typeof autoAnimateFn === 'function') {
@@ -295,12 +342,90 @@ export function createGameUI(root, options = {}) {
     }
   }
 
+  function canRewindNow() {
+    if (state.screen !== 'playing') return false;
+    if (typeof state.canRewind === 'boolean') return state.canRewind;
+    return Number(state.turn ?? 0) > 0;
+  }
+
+  function clearCopyFeedback() {
+    if (copyResetTimer) {
+      window.clearTimeout(copyResetTimer);
+      copyResetTimer = null;
+    }
+    copyStatusText = '';
+    copyFallbackText = '';
+  }
+
+  function getRunReportPayload() {
+    if (state.screen === 'victory') {
+      const finalIndex = Math.max(0, levels.length > 0 ? levels.length - 1 : (state.levelIndex ?? 0));
+      return {
+        levelIndex: finalIndex,
+        turns: state.stats?.totalTurns ?? state.turn ?? 0,
+        echoes: state.stats?.totalEchoes ?? (Array.isArray(state.echoes) ? state.echoes.length : 0),
+        buildId,
+      };
+    }
+
+    return {
+      levelIndex: state.levelIndex ?? 0,
+      turns: state.turn ?? 0,
+      echoes: Array.isArray(state.echoes) ? state.echoes.length : 0,
+      buildId,
+    };
+  }
+
+  function updateCopyFeedbackDom() {
+    const statusEl = elOverlayHost.querySelector('[data-role="copy-status"]');
+    if (statusEl) {
+      statusEl.textContent = copyStatusText;
+      statusEl.classList.toggle('is-visible', Boolean(copyStatusText));
+    }
+    const fallbackEl = elOverlayHost.querySelector('[data-role="copy-fallback"]');
+    if (fallbackEl) {
+      fallbackEl.hidden = !copyFallbackText;
+      const box = fallbackEl.querySelector('textarea');
+      if (box) box.value = copyFallbackText;
+    }
+  }
+
+  async function handleCopyRunReport() {
+    const report = formatRunReport(getRunReportPayload());
+    const ok = await copyTextToClipboard(report);
+
+    if (copyResetTimer) window.clearTimeout(copyResetTimer);
+
+    if (ok) {
+      copyStatusText = 'Run report copied.';
+      copyFallbackText = '';
+      copyResetTimer = window.setTimeout(() => {
+        copyStatusText = '';
+        updateCopyFeedbackDom();
+      }, 2800);
+    } else {
+      copyStatusText = 'Copy blocked. Select the report below.';
+      copyFallbackText = report;
+    }
+    updateCopyFeedbackDom();
+  }
+
   function updateMuteButton() {
     if (!btnMute) return;
     btnMute.innerHTML = muted ? ICONS.soundOff : ICONS.soundOn;
     btnMute.setAttribute('aria-pressed', muted ? 'true' : 'false');
     btnMute.setAttribute('aria-label', muted ? 'Unmute sound' : 'Mute sound');
-    btnMute.title = muted ? 'Unmute sound' : 'Mute sound';
+    btnMute.title = muted ? 'Unmute (M)' : 'Mute (M)';
+  }
+
+  function updateRewindButton() {
+    if (!btnRewind) return;
+    const enabled = canRewindNow();
+    btnRewind.disabled = !enabled;
+    btnRewind.setAttribute('aria-disabled', enabled ? 'false' : 'true');
+    btnRewind.title = enabled
+      ? 'Rewind to start and leave an echo (R)'
+      : 'Take a step first, then press R to rewind';
   }
 
   function renderHud() {
@@ -308,15 +433,16 @@ export function createGameUI(root, options = {}) {
     elHud.classList.toggle('is-visible', showHud);
     elBottom.classList.toggle('is-visible', showHud && !modalView);
 
-    const meta = levels[state.levelIndex] || levels[0];
-    elLevelSubtitle.textContent = state.levelSubtitle || meta.subtitle || '';
-    elLevelTitle.textContent = state.levelName || meta.name || `Level ${(state.levelIndex ?? 0) + 1}`;
+    const levelNum = (state.levelIndex ?? 0) + 1;
+    const meta = levels[state.levelIndex] || {};
+    elLevelSubtitle.textContent = `Level ${levelNum}`;
+    elLevelTitle.textContent = state.levelName || meta.name || `Level ${levelNum}`;
     elObjective.textContent = state.objective || meta.objective || '';
     elTreeProgress.innerHTML = ICONS.treeMini(state.treeTier ?? state.levelIndex ?? 0);
 
     const turnVal = Number(state.turn ?? 0);
     elTurnCount.textContent = String(turnVal);
-    if (lastTurn !== turnVal && lastTurn !== -1) {
+    if (lastTurn !== turnVal && lastTurn !== -1 && lastLevelIndex === state.levelIndex) {
       elTurnCount.classList.remove('eoc-bump');
       void elTurnCount.offsetWidth;
       elTurnCount.classList.add('eoc-bump');
@@ -324,30 +450,69 @@ export function createGameUI(root, options = {}) {
     lastTurn = turnVal;
 
     const echoes = Array.isArray(state.echoes) ? state.echoes : [];
-    const minEchoes = state.minEchoes ?? meta.minEchoes ?? 1;
-    elEchoCount.textContent = minEchoes ? `${echoes.length}/${minEchoes}` : String(echoes.length);
+    elEchoCount.textContent = String(echoes.length);
 
-    // Update echo pips minimally so AutoAnimate/CSS transitions animate smoothly
-    if (echoes.length !== lastEchoCount || elEchoPips.children.length === 0) {
-      const slotTotal = Math.max(minEchoes, echoes.length);
-      let html = '';
-      for (let i = 0; i < slotTotal; i++) {
-        if (i < echoes.length) {
+    if (echoes.length !== lastEchoCount || lastLevelIndex !== state.levelIndex || elEchoPips.children.length === 0) {
+      if (echoes.length === 0) {
+        elEchoPips.innerHTML = `<span class="eoc-echo-pip is-empty" title="No echoes yet"></span>`;
+      } else {
+        elEchoPips.innerHTML = echoes.map((_, i) => {
           const color = ECHO_COLORS[i % ECHO_COLORS.length];
           const label = ROMAN[i] || String(i + 1);
-          html += `<span class="eoc-echo-pip is-active" style="--pip-color:${color}" title="Frost Echo ${label}">${label}</span>`;
-        } else {
-          html += `<span class="eoc-echo-pip is-empty" title="Empty echo slot"></span>`;
-        }
+          return `<span class="eoc-echo-pip is-active" style="--pip-color:${color}" title="Echo ${label}">${label}</span>`;
+        }).join('');
       }
-      elEchoPips.innerHTML = html;
       lastEchoCount = echoes.length;
     }
+
+    lastLevelIndex = state.levelIndex ?? 0;
 
     const hintText = state.hint || '';
     elWhisper.textContent = hintText;
     elWhisper.classList.toggle('is-visible', Boolean(hintText));
+
+    // Echo Choir melody progress bar & non-blocking simple English intro
+    const melody = Array.isArray(state.melody) ? state.melody : [];
+    const progress = Number.isInteger(state.melodyProgress) ? Math.max(0, state.melodyProgress) : 0;
+    const isMelodyLevel = melody.length > 0;
+    if (elMelodyBar) {
+      elMelodyBar.hidden = !showHud || !isMelodyLevel;
+      if (isMelodyLevel) {
+        const complete = progress >= melody.length;
+        const notesHtml = melody.map((note, idx) => {
+          const upper = String(note).toUpperCase();
+          const cls = idx < progress
+            ? 'is-done'
+            : (idx === progress && !complete ? 'is-next' : '');
+          const arrow = idx < melody.length - 1 ? '<span class="eoc-melody-arrow" aria-hidden="true">→</span>' : '';
+          return `<span class="eoc-note-pill eoc-note-${escapeHtml(upper.toLowerCase())} ${cls}" aria-label="Note ${escapeHtml(upper)} ${idx < progress ? 'played' : (idx === progress ? 'next' : 'waiting')}">♪ ${escapeHtml(upper)}</span>${arrow}`;
+        }).join('');
+        const statusHtml = complete
+          ? '<span class="eoc-melody-status is-complete">Gate open!</span>'
+          : (melodyResetNotice
+              ? `<span class="eoc-melody-status is-reset">${escapeHtml(melodyResetNotice)}</span>`
+              : `<span class="eoc-melody-status">${progress}/${melody.length}</span>`);
+        elMelodyBar.innerHTML = `<span class="eoc-melody-label">Play in order:</span><div class="eoc-melody-notes">${notesHtml}</div>${statusHtml}`;
+        elMelodyBar.classList.toggle('is-complete', complete);
+        elMelodyBar.classList.toggle('is-reset', Boolean(melodyResetNotice));
+      }
+    }
+    if (elChoirIntro) {
+      const showIntro = showHud && isMelodyLevel && !modalView && !choirIntroDismissed;
+      elChoirIntro.hidden = !showIntro;
+    }
+
     updateMuteButton();
+    updateRewindButton();
+  }
+
+  function buildCopyFeedbackMarkup() {
+    return `
+      <p class="eoc-copy-status ${copyStatusText ? 'is-visible' : ''}" data-role="copy-status" role="status" aria-live="polite">${escapeHtml(copyStatusText)}</p>
+      <div class="eoc-copy-fallback" data-role="copy-fallback" ${copyFallbackText ? '' : 'hidden'}>
+        <textarea readonly rows="5" aria-label="Run report text">${escapeHtml(copyFallbackText)}</textarea>
+      </div>
+    `;
   }
 
   function buildTitleOverlay() {
@@ -355,7 +520,7 @@ export function createGameUI(root, options = {}) {
       <section class="eoc-title-screen" aria-label="Echoes of Christmas title screen">
         <div class="eoc-title-card">
           <div class="eoc-emblem" aria-hidden="true">${ICONS.star}</div>
-          <p class="eoc-eyebrow">Mistlewick Winter Tale</p>
+          <p class="eoc-eyebrow">A Christmas Puzzle Game</p>
           <h1 class="eoc-title">Echoes of<br><span>Christmas</span></h1>
           <p class="eoc-tagline">You cannot be in two places at once.<br>Be in more.</p>
 
@@ -372,6 +537,10 @@ export function createGameUI(root, options = {}) {
               </button>
             </div>
           </div>
+
+          <div class="eoc-card-footer-meta">
+            ${buildProtoBadgeHtml(protoLabel, buildId)}
+          </div>
         </div>
       </section>
     `;
@@ -379,21 +548,26 @@ export function createGameUI(root, options = {}) {
 
   function buildLevelSelectOverlay() {
     const completed = new Set(state.stats?.completedLevels || []);
+    const countLabel = `${levels.length} ${levels.length === 1 ? 'Level' : 'Levels'}`;
+
     const cards = levels.map((lvl, idx) => {
+      const levelNum = idx + 1;
       const done = completed.has(lvl.id) || completed.has(idx);
       const active = idx === state.levelIndex && state.screen !== 'title';
+      const showSub = !isDuplicateLevelLabel(lvl.subtitle, levelNum);
+      const desc = lvl.idea || lvl.objective || '';
+
       return `
         <button type="button" class="eoc-level-card ${done ? 'is-complete' : ''} ${active ? 'is-current' : ''}" data-select-level="${idx}">
           <div class="eoc-level-card-top">
-            <span class="eoc-level-num">Level ${idx + 1}</span>
-            <span class="eoc-level-tier-icon">${ICONS.treeMini(lvl.treeTier ?? idx + 1)}</span>
+            <span class="eoc-level-num">Level ${levelNum}</span>
+            <span class="eoc-level-tier-icon">${ICONS.treeMini(lvl.treeTier ?? levelNum)}</span>
           </div>
-          <h3>${escapeHtml(lvl.name)}</h3>
-          <p class="eoc-level-sub">${escapeHtml(lvl.subtitle || '')}</p>
-          <p class="eoc-level-idea">“${escapeHtml(lvl.idea || lvl.objective || '')}”</p>
+          <h3>${escapeHtml(lvl.name || `Level ${levelNum}`)}</h3>
+          ${showSub ? `<p class="eoc-level-sub">${escapeHtml(lvl.subtitle)}</p>` : ''}
+          ${desc ? `<p class="eoc-level-idea">${escapeHtml(desc)}</p>` : ''}
           <div class="eoc-level-meta">
-            <span>${lvl.minEchoes ?? idx + 1} Echo${(lvl.minEchoes ?? idx + 1) === 1 ? '' : 'es'}</span>
-            <span>${done ? '★ Lit' : 'Play →'}</span>
+            <span>${done ? '★ Done' : 'Play →'}</span>
           </div>
         </button>
       `;
@@ -404,10 +578,13 @@ export function createGameUI(root, options = {}) {
         <div class="eoc-dialog eoc-dialog-wide" role="dialog" aria-modal="true" aria-labelledby="eoc-levels-heading">
           <div class="eoc-dialog-header">
             <div>
-              <p class="eoc-kicker">Three Rooms, One Night</p>
+              <p class="eoc-kicker">${escapeHtml(countLabel)}</p>
               <h2 id="eoc-levels-heading">Select a Level</h2>
             </div>
-            <button type="button" class="eoc-icon-btn" data-action="close-modal" aria-label="Close level select">✕</button>
+            <div class="eoc-header-right">
+              ${buildProtoBadgeHtml(protoLabel, buildId, 'eoc-proto-header')}
+              <button type="button" class="eoc-icon-btn" data-action="close-modal" aria-label="Close level select">✕</button>
+            </div>
           </div>
           <div class="eoc-level-grid">${cards}</div>
         </div>
@@ -421,37 +598,37 @@ export function createGameUI(root, options = {}) {
         <div class="eoc-dialog eoc-dialog-wide" role="dialog" aria-modal="true" aria-labelledby="eoc-rules-heading">
           <div class="eoc-dialog-header">
             <div>
-              <p class="eoc-kicker">Lamplighter’s Field Guide</p>
+              <p class="eoc-kicker">Quick Guide</p>
               <h2 id="eoc-rules-heading">How to Play</h2>
             </div>
-            <button type="button" class="eoc-icon-btn" data-action="close-modal" aria-label="Close instructions">✕</button>
+            <button type="button" class="eoc-icon-btn" data-action="close-modal" aria-label="Close how to play">✕</button>
           </div>
 
           <div class="eoc-rules-grid">
             <article class="eoc-rule-card">
               <div class="eoc-rule-icon">${ICONS.move}</div>
-              <h3>Move on the Beat</h3>
-              <p>Use <kbd>WASD</kbd> or <kbd>Arrow Keys</kbd> to step across the snowy square toward the golden Star Socket.</p>
+              <h3>Move</h3>
+              <p>Use <kbd>WASD</kbd> or <kbd>Arrows</kbd> to walk one step at a time toward the Christmas tree.</p>
             </article>
             <article class="eoc-rule-card">
               <div class="eoc-rule-icon">${ICONS.wait}</div>
-              <h3>Pause &amp; Time Your Step</h3>
-              <p>Press <kbd>Space</kbd> to wait one beat so your echoes can reach plates and hold doors right when you need them.</p>
+              <h3>Wait</h3>
+              <p>Press <kbd>Space</kbd> to stay still for one turn while your echoes move.</p>
             </article>
             <article class="eoc-rule-card">
               <div class="eoc-rule-icon eoc-rule-cyan">${ICONS.bell}</div>
-              <h3>Rewind to Add an Echo</h3>
-              <p>Press <kbd>R</kbd> to fold time. Your past run replays as a glowing Frost Echo — never a failure, always a helper.</p>
+              <h3>Rewind</h3>
+              <p>Press <kbd>R</kbd> to go back to the start. Your last walk stays behind as a glowing echo.</p>
             </article>
             <article class="eoc-rule-card">
               <div class="eoc-rule-icon eoc-rule-gold">${ICONS.plate}</div>
-              <h3>Match Glyphs &amp; Hold Gates</h3>
-              <p>Each brass plate links to its stained-glass gate via a glowing floor thread and matching symbol. Only Nell can enter the Star Socket.</p>
+              <h3>Open Gates</h3>
+              <p>Stand on a plate or light a lantern to open a gate. On a two-plate gate, hold both plates at once. Some levels also have bells to ring in order.</p>
             </article>
           </div>
 
           <div class="eoc-dialog-footer">
-            <button type="button" class="eoc-btn eoc-btn-ghost" data-action="start-tutorial">Start Guided Tour</button>
+            <button type="button" class="eoc-btn eoc-btn-ghost" data-action="start-tutorial">Start Tour</button>
             <button type="button" class="eoc-btn eoc-btn-primary" data-action="close-modal">Got It</button>
           </div>
         </div>
@@ -465,18 +642,26 @@ export function createGameUI(root, options = {}) {
         <div class="eoc-dialog" role="dialog" aria-modal="true" aria-labelledby="eoc-pause-heading">
           <div class="eoc-dialog-header">
             <div>
-              <p class="eoc-kicker">Time Stands Still</p>
+              <p class="eoc-kicker">Game Paused</p>
               <h2 id="eoc-pause-heading">Paused</h2>
             </div>
             <button type="button" class="eoc-icon-btn" data-action="resume" aria-label="Resume game">✕</button>
           </div>
           <div class="eoc-menu-stack">
             <button type="button" class="eoc-btn eoc-btn-primary" data-action="resume">Resume</button>
-            <button type="button" class="eoc-btn eoc-btn-ghost" data-action="restart">Restart Room (Clear Echoes)</button>
+            <button type="button" class="eoc-btn eoc-btn-ghost" data-action="restart">Restart Level</button>
             <button type="button" class="eoc-btn eoc-btn-ghost" data-action="open-levels">Select Level</button>
             <button type="button" class="eoc-btn eoc-btn-ghost" data-action="open-instructions">How to Play</button>
-            <button type="button" class="eoc-btn eoc-btn-ghost" data-action="start-tutorial">Replay Tutorial</button>
-            <button type="button" class="eoc-btn eoc-btn-ghost" data-action="title">Return to Title</button>
+            <button type="button" class="eoc-btn eoc-btn-ghost" data-action="start-tutorial">Replay Tour</button>
+            <button type="button" class="eoc-btn eoc-btn-ghost eoc-btn-icon-inline" data-action="copy-report">
+              ${ICONS.copy}
+              <span>Copy Run Report</span>
+            </button>
+            ${buildCopyFeedbackMarkup()}
+            <button type="button" class="eoc-btn eoc-btn-ghost" data-action="title">Back to Title</button>
+          </div>
+          <div class="eoc-card-footer-meta">
+            ${buildProtoBadgeHtml(protoLabel, buildId)}
           </div>
         </div>
       </div>
@@ -484,18 +669,17 @@ export function createGameUI(root, options = {}) {
   }
 
   function buildLevelCompleteOverlay() {
-    const meta = levels[state.levelIndex] || levels[0];
+    const meta = levels[state.levelIndex] || {};
     const hasNext = state.levelIndex + 1 < levels.length;
     const echoes = Array.isArray(state.echoes) ? state.echoes.length : 0;
     const tier = state.treeTier ?? meta.treeTier ?? state.levelIndex + 1;
-    const tierNames = ['Bottom Tier', 'Middle Tier', 'Top Tier & Star'];
     return `
       <div class="eoc-backdrop">
         <div class="eoc-dialog eoc-dialog-celebrate" role="dialog" aria-modal="true" aria-labelledby="eoc-complete-heading">
           <div class="eoc-celebrate-tree">${ICONS.treeMini(tier)}</div>
-          <p class="eoc-kicker">${escapeHtml(tierNames[Math.max(0, Math.min(2, tier - 1))] || 'Tier')} Restored</p>
-          <h2 id="eoc-complete-heading">${escapeHtml(state.levelName || meta.name)}</h2>
-          <p class="eoc-dialog-copy">A ribbon of golden light rises up The Great Everlight.</p>
+          <p class="eoc-kicker">Level Complete</p>
+          <h2 id="eoc-complete-heading">${escapeHtml(state.levelName || meta.name || `Level ${(state.levelIndex ?? 0) + 1}`)}</h2>
+          <p class="eoc-dialog-copy">${hasNext ? 'The tree grows brighter.' : 'You finished the last level.'}</p>
 
           <div class="eoc-stat-row">
             <div class="eoc-stat-box"><span>Turns</span><strong>${state.turn ?? 0}</strong></div>
@@ -505,7 +689,7 @@ export function createGameUI(root, options = {}) {
           <div class="eoc-dialog-footer">
             <button type="button" class="eoc-btn eoc-btn-ghost" data-action="restart">Replay</button>
             <button type="button" class="eoc-btn eoc-btn-primary" data-action="${hasNext ? 'next-level' : 'victory-continue'}">
-              ${hasNext ? 'Next Level' : 'Light the Star'}
+              ${hasNext ? 'Next Level' : 'See Ending'}
             </button>
           </div>
         </div>
@@ -516,23 +700,37 @@ export function createGameUI(root, options = {}) {
   function buildVictoryOverlay() {
     const totalTurns = state.stats?.totalTurns ?? state.turn ?? 0;
     const totalEchoes = state.stats?.totalEchoes ?? (Array.isArray(state.echoes) ? state.echoes.length : 0);
+    const levelSummary = levels.length > 0
+      ? `You finished all ${levels.length} ${levels.length === 1 ? 'level' : 'levels'} by working with your echoes.`
+      : 'You lit the village tree by working with your echoes.';
+
     return `
-      <section class="eoc-victory-screen" aria-label="Victory celebration">
+      <section class="eoc-victory-screen" aria-label="Victory screen">
         <div class="eoc-victory-card">
           <div class="eoc-emblem is-victory" aria-hidden="true">${ICONS.star}</div>
-          <p class="eoc-eyebrow">The Great Everlight Shines Again</p>
+          <p class="eoc-eyebrow">Every Light Shines</p>
           <h2 class="eoc-victory-quote">“No one lights the tree alone.”</h2>
-          <p class="eoc-dialog-copy">Mistlewick glows warm beneath the winter stars, carried by every step you shared with your past self.</p>
+          <p class="eoc-dialog-copy">${escapeHtml(levelSummary)}</p>
 
           <div class="eoc-stat-row">
             <div class="eoc-stat-box"><span>Total Turns</span><strong>${totalTurns}</strong></div>
-            <div class="eoc-stat-box"><span>Echoes Shared</span><strong>${totalEchoes}</strong></div>
+            <div class="eoc-stat-box"><span>Echoes Used</span><strong>${totalEchoes}</strong></div>
           </div>
 
           <div class="eoc-title-secondary">
             <button type="button" class="eoc-btn eoc-btn-primary" data-action="play">Play Again</button>
             <button type="button" class="eoc-btn eoc-btn-ghost" data-action="open-levels">Select Level</button>
+            <button type="button" class="eoc-btn eoc-btn-ghost eoc-btn-icon-inline" data-action="copy-report">
+              ${ICONS.copy}
+              <span>Copy Run Report</span>
+            </button>
             <button type="button" class="eoc-btn eoc-btn-ghost" data-action="title">Title</button>
+          </div>
+
+          ${buildCopyFeedbackMarkup()}
+
+          <div class="eoc-card-footer-meta">
+            ${buildProtoBadgeHtml(protoLabel, buildId)}
           </div>
         </div>
       </section>
@@ -560,10 +758,46 @@ export function createGameUI(root, options = {}) {
   function updateState(nextState) {
     if (!nextState || typeof nextState !== 'object') return;
     const prevScreen = state.screen;
+    const prevLevel = state.levelIndex;
+    const prevMelody = Array.isArray(state.melody) ? state.melody : [];
+    const prevProg = Number.isInteger(state.melodyProgress) ? state.melodyProgress : 0;
+    const prevTurn = Number(state.turn ?? 0);
+
     state = { ...state, ...nextState };
 
+    const nextMelody = Array.isArray(state.melody) ? state.melody : [];
+    const nextProg = Number.isInteger(state.melodyProgress) ? state.melodyProgress : 0;
+    const nextTurn = Number(state.turn ?? 0);
+
+    // Reset melody intro card & reset notice when entering a new level
+    if (prevLevel !== state.levelIndex) {
+      choirIntroDismissed = false;
+      melodyResetNotice = '';
+      if (melodyResetTimer) {
+        window.clearTimeout(melodyResetTimer);
+        melodyResetTimer = null;
+      }
+    } else if (nextMelody.length > 0 && prevMelody.length > 0) {
+      // Distinguish a wrong-note reset (turn moved forward) from rewind (turn reset to 0)
+      if (nextProg < prevProg && prevProg > 0 && nextTurn > prevTurn) {
+        melodyResetNotice = nextProg === 1
+          ? `Restarted on ${nextMelody[0]}.`
+          : `Tune reset — play ${nextMelody[0]} first.`;
+        if (melodyResetTimer) window.clearTimeout(melodyResetTimer);
+        melodyResetTimer = window.setTimeout(() => {
+          melodyResetNotice = '';
+          renderHud();
+        }, 2600);
+      } else if (nextProg > prevProg || nextTurn === 0) {
+        melodyResetNotice = '';
+      }
+    }
+    lastMelodyProgress = nextProg;
+
     const overlayChanged = prevScreen !== state.screen || lastModalView !== modalView;
-    lastScreen = state.screen;
+    if (overlayChanged) {
+      clearCopyFeedback();
+    }
     lastModalView = modalView;
 
     renderHud();
@@ -578,8 +812,8 @@ export function createGameUI(root, options = {}) {
   }
 
   /**
-   * Optional first-time guided tutorial.
-   * Uses `driver.js` if provided, otherwise uses a sleek built-in spotlight tour.
+   * Optional first-time guided tour.
+   * Uses `driver.js` if provided, otherwise uses a built-in spotlight tour.
    */
   function startTutorial() {
     stopTutorial();
@@ -591,7 +825,7 @@ export function createGameUI(root, options = {}) {
         const d = driverFactory({
           showProgress: true,
           allowClose: true,
-          overlayOpacity: 0.58,
+          overlayOpacity: 0.62,
           stagePadding: 8,
           steps,
           onDestroyed: () => {
@@ -620,7 +854,6 @@ export function createGameUI(root, options = {}) {
       }
 
       const targetEl = root.querySelector(step.element);
-      elTutorialHost.querySelectorAll('.is-tut-highlight').forEach((n) => n.classList.remove('is-tut-highlight'));
       root.querySelectorAll('.is-tut-highlight').forEach((n) => n.classList.remove('is-tut-highlight'));
       if (targetEl) targetEl.classList.add('is-tut-highlight');
 
@@ -700,10 +933,13 @@ export function createGameUI(root, options = {}) {
     const el = root.querySelector(`[data-key="${keyName}"]`);
     if (!el) return;
     el.classList.add('is-pressed');
-    if (keyHighlightTimer) window.clearTimeout(keyHighlightTimer);
-    keyHighlightTimer = window.setTimeout(() => {
-      root.querySelectorAll('.eoc-key-group.is-pressed').forEach((n) => n.classList.remove('is-pressed'));
+    const prevTimer = keyHighlightTimers.get(keyName);
+    if (prevTimer) window.clearTimeout(prevTimer);
+    const nextTimer = window.setTimeout(() => {
+      el.classList.remove('is-pressed');
+      keyHighlightTimers.delete(keyName);
     }, 180);
+    keyHighlightTimers.set(keyName, nextTimer);
   }
 
   // Delegated click handler
@@ -720,6 +956,7 @@ export function createGameUI(root, options = {}) {
       const idx = Number(levelBtn.getAttribute('data-select-level'));
       modalView = null;
       lastModalView = null;
+      clearCopyFeedback();
       callbacks.onUiSound('uiClick');
       renderHud();
       renderOverlay();
@@ -729,6 +966,7 @@ export function createGameUI(root, options = {}) {
 
     const actionEl = e.target.closest('[data-action]');
     if (!actionEl) return;
+    if (actionEl.hasAttribute('disabled')) return;
     if (actionEl.classList.contains('eoc-backdrop') && e.target !== actionEl) return;
 
     const action = actionEl.getAttribute('data-action');
@@ -737,6 +975,7 @@ export function createGameUI(root, options = {}) {
     switch (action) {
       case 'play':
         modalView = null;
+        clearCopyFeedback();
         callbacks.onPlay();
         break;
       case 'open-levels':
@@ -779,9 +1018,11 @@ export function createGameUI(root, options = {}) {
         break;
       case 'restart':
         modalView = null;
+        clearCopyFeedback();
         callbacks.onRestartRoom();
         break;
       case 'rewind':
+        if (!canRewindNow()) return;
         flashKeyIndicator('rewind');
         callbacks.onRewind();
         break;
@@ -789,12 +1030,21 @@ export function createGameUI(root, options = {}) {
         flashKeyIndicator('hint');
         callbacks.onHint();
         break;
+      case 'copy-report':
+        void handleCopyRunReport();
+        break;
+      case 'dismiss-choir-intro':
+        choirIntroDismissed = true;
+        renderHud();
+        break;
       case 'next-level':
       case 'victory-continue':
+        clearCopyFeedback();
         callbacks.onNextLevel();
         break;
       case 'title':
         modalView = null;
+        clearCopyFeedback();
         callbacks.onReturnToTitle();
         break;
       default:
@@ -805,19 +1055,24 @@ export function createGameUI(root, options = {}) {
   // Visual press feedback on the compact keycap strip
   const onKeyDown = (e) => {
     const k = e.key.toLowerCase();
-    if (k === 'w' || k === 'a' || k === 's' || k === 'd' || e.key.startsWith('Arrow')) flashKeyIndicator('move');
-    else if (k === ' ') flashKeyIndicator('wait');
-    else if (k === 'r') flashKeyIndicator('rewind');
-    else if (k === 'backspace') flashKeyIndicator('restart');
-    else if (k === 'h') flashKeyIndicator('hint');
-    else if (k === 'escape') {
-      if (modalView) {
-        modalView = null;
-        renderHud();
-        renderOverlay();
-      } else {
-        flashKeyIndicator('pause');
-      }
+    if (k === 'm') {
+      flashKeyIndicator('mute');
+      return;
+    }
+    if (state.screen === 'playing' && !modalView) {
+      if (k === 'w' || k === 'a' || k === 's' || k === 'd' || e.key.startsWith('Arrow')) flashKeyIndicator('move');
+      else if (k === ' ') flashKeyIndicator('wait');
+      else if (k === 'r') {
+        if (canRewindNow()) flashKeyIndicator('rewind');
+      } else if (k === 'backspace') flashKeyIndicator('restart');
+      else if (k === 'h') flashKeyIndicator('hint');
+      else if (k === 'escape') flashKeyIndicator('pause');
+      return;
+    }
+    if (k === 'escape' && modalView) {
+      modalView = null;
+      renderHud();
+      renderOverlay();
     }
   };
 
@@ -830,6 +1085,9 @@ export function createGameUI(root, options = {}) {
 
   return {
     updateState,
+    getRunReport() {
+      return formatRunReport(getRunReportPayload());
+    },
     setMuted(value) {
       muted = !!value;
       updateMuteButton();
@@ -845,7 +1103,15 @@ export function createGameUI(root, options = {}) {
     flashKeyIndicator,
     destroy() {
       stopTutorial();
-      if (keyHighlightTimer) window.clearTimeout(keyHighlightTimer);
+      clearCopyFeedback();
+      if (melodyResetTimer) {
+        window.clearTimeout(melodyResetTimer);
+        melodyResetTimer = null;
+      }
+      for (const timer of keyHighlightTimers.values()) {
+        window.clearTimeout(timer);
+      }
+      keyHighlightTimers.clear();
       root.removeEventListener('click', onClick);
       window.removeEventListener('keydown', onKeyDown);
       autoAnimateControllers = [];

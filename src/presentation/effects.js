@@ -183,6 +183,74 @@ export function createEffects() {
     }
   }
 
+  function spawnBellRipple(x, y, color = '#f8c85a') {
+    ripples.push({
+      x,
+      y,
+      r: 8,
+      maxR: 64,
+      color,
+      life: 1,
+      decay: 1.6,
+      lineWidth: 3,
+    });
+    if (!reducedMotion) {
+      ripples.push({
+        x,
+        y,
+        r: 4,
+        maxR: 42,
+        color: '#fff8db',
+        life: 0.9,
+        decay: 2.1,
+        lineWidth: 1.8,
+      });
+      for (let i = 0; i < 10; i++) {
+        const a = (Math.PI * 2 * i) / 10 + (Math.random() - 0.5) * 0.25;
+        const spd = 28 + Math.random() * 44;
+        particles.push({
+          x,
+          y: y - 4,
+          vx: Math.cos(a) * spd,
+          vy: Math.sin(a) * spd - 24,
+          r: 2 + Math.random() * 2.2,
+          color: i % 2 === 0 ? '#fffbe0' : color,
+          life: 1,
+          decay: 1.2 + Math.random() * 0.5,
+          gravity: -14,
+        });
+      }
+    }
+  }
+
+  function spawnMelodyResetWave(x, y) {
+    ripples.push({
+      x,
+      y,
+      r: 46,
+      maxR: 8,
+      color: '#8ab4e8',
+      life: 0.85,
+      decay: 2.0,
+      lineWidth: 2.2,
+      implode: true,
+    });
+  }
+
+  function spawnMelodyCompleteBloom(x, y) {
+    ripples.push({
+      x,
+      y,
+      r: 10,
+      maxR: 86,
+      color: '#ffe07d',
+      life: 1,
+      decay: 1.1,
+      lineWidth: 3.5,
+    });
+    spawnFirework(x, y - 8, '#ffd978');
+  }
+
   /**
    * Launch a luminous golden ribbon curving from origin (exit/player) up to the Great Everlight!
    */
@@ -446,6 +514,9 @@ export function createEffects() {
     triggerRewind,
     spawnPlateBurst,
     spawnGateBurst,
+    spawnBellRipple,
+    spawnMelodyResetWave,
+    spawnMelodyCompleteBloom,
     spawnTreeRibbon,
     spawnFirework,
     setCelebrating,

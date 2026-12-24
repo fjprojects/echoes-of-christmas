@@ -7,7 +7,8 @@ These modules own all visuals, Canvas rendering, procedural art, particles, UI o
 - `src/presentation/art.js` — Palette, typography helpers, colorblind-safe glyph catalog, and procedural Canvas drawing routines (sky, aurora, hills, cottages, trees, Great Everlight, flagstones, plates, gates, Star Socket, Nell, Frost Echoes).
 - `src/presentation/effects.js` — Particle & visual effect system (snowfall, chimney smoke, snow footprints/trails, echo spawn ripples, rewind wave, plate/gate bursts, light-thread beads, tree-tier bloom ribbon, victory celebration).
 - `src/presentation/renderer.js` — Main Canvas controller with responsive DPR sizing (`ResizeObserver`), offscreen static background cache, smooth visual actor interpolation decoupled from discrete grid state, reduced-motion awareness, and ambient title/victory scene rendering.
-- `src/presentation/audio.js` — Procedural Web Audio synthesizer (celesta/glockenspiel chimes, snow footsteps, brass gate chimes, rewind shimmer, victory fanfare, optional ambient pad) with mute persistence.
+- `src/presentation/audio.js` — Procedural Web Audio synthesizer (celesta/glockenspiel chimes, snow footsteps, musical C/G/E bell chimes with duplicate-note debounce, brass gate chimes, rewind shimmer, victory fanfare, optional ambient pad) with mute persistence.
+- `src/presentation/buildInfo.js` — Single central config for `PROTOTYPE_ID` (`PROTO-01`), `BUILD_ID` (from Vite/Vercel/Git metadata, falling back to `LOCAL`), `formatLevelCode()`, and `formatRunReport()`.
 - `src/presentation/ui.js` — Premium indie-game UI layer (opening title screen, level select, instructions, minimal HUD, echo choir pips, control keycap strip, touch controls, whisper/hint strip, pause menu, level complete & final victory screens, optional AutoAnimate & Driver.js integration with graceful built-in fallbacks).
 - `src/styles.css` — Midnight-blue, snow, brass, frost-cyan, and warm-gold visual theme, responsive layout, accessibility focus rings, and `prefers-reduced-motion` support.
 
@@ -51,8 +52,27 @@ function sync() {
 All fields are optional with safe defaults:
 
 - Supports `switches: [{ id: 'K', x, y, latched }]` (rendered as glowing brass lantern pedestals with light threads to gates listing `requiresSwitches: ['K']`).
-- Supports multi-requirement gates via `requiresPlates: ['A', 'B']` and `requiresSwitches: ['K']`.
-- Maps OpenCode phases (`title`, `playing`, `solved`, `complete`) directly to presentation screens (`title`, `playing`, `levelComplete`, `victory`).
+- Supports multi-requirement gates via `requiresPlates: ['A', 'B']`, `requiresSwitches: ['K']`, and `requiresMelody: true`.
+- Supports Echo Choir bells & melody via `bells: [{ id, note: 'C' | 'G' | 'E', x, y }]`, `melody: ['C', 'G', 'E']`, and `melodyProgress` (read directly from `sim.melodyProgress`).
+- Maps OpenCode phases (`title`, `playing`, `solved`, `complete`, `paused`) directly to presentation screens (`title`, `playing`, `levelComplete`, `victory`, `paused`) and includes `canRewind` (`recording.length > 0`).
+
+### Connecting Bell Audio in `src/main.js` (Outside Presentation Ownership)
+
+`src/presentation/audio.js` already implements `bell` / `bellRung` (C5, E5, G5 with 60ms same-note deduplication), `melodyComplete`, and `melodyReset`. To hear bell sounds during gameplay, add this to `processEngineEvents()` in `src/main.js`:
+
+```js
+case 'bellRung':
+  audio.play('bell', { note: event.note, actor: event.actor });
+  if (
+    controller.level.melody.length > 0 &&
+    event.progress >= controller.level.melody.length
+  ) {
+    audio.play('melodyComplete');
+  }
+  break;
+```
+
+*(Note: `renderer.js` already auto-animates bell swinging, musical ripples, and melody-gate bloom from state diffs, so no duplicate audio is played by the renderer.)*
 
 `renderer.setState(state)` and `ui.updateState(state)` accept either structured objects or compact grid arrays. All fields are optional with safe defaults:
 

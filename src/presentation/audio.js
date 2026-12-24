@@ -32,6 +32,17 @@ export function createAudio(options = {}) {
   let ambientTimer = null;
   let ambientStep = 0;
   let destroyed = false;
+  const lastBellTimeByNote = new Map();
+
+  const BELL_FREQUENCIES = Object.freeze({
+    C: 523.25, // C5 — warm golden chime
+    D: 587.33,
+    E: 659.25, // E5 — bright mid chime
+    F: 698.46,
+    G: 783.99, // G5 — sparkling high chime
+    A: 880.0,
+    B: 987.77,
+  });
 
   const ensureContext = () => {
     if (destroyed) return null;
@@ -120,11 +131,40 @@ export function createAudio(options = {}) {
     src.stop(start + 0.1);
   }
 
+  /** Soft, magical Christmas bell chime with subtle harmonics. */
+  function playBellNote(note, isEcho = false) {
+    const key = String(note || 'C').toUpperCase();
+    const freq = BELL_FREQUENCIES[key] || BELL_FREQUENCIES.C;
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const prev = lastBellTimeByNote.get(key) ?? -Infinity;
+    // Prevent duplicate playback when the same note is reported twice on one turn.
+    if (now - prev < 60) return;
+    lastBellTimeByNote.set(key, now);
+
+    const vol = isEcho ? 0.14 : 0.16;
+    playTone(freq, { type: 'sine', gain: vol, duration: 1.05, attack: 0.008 });
+    playTone(freq * 2, { type: 'triangle', gain: vol * 0.28, duration: 0.55, attack: 0.006 });
+    playTone(freq * 3, { type: 'sine', gain: vol * 0.10, duration: 0.34, attack: 0.005 });
+  }
+
   function play(eventName, payload = {}) {
     if (muted || destroyed) return;
     switch (eventName) {
       case 'step':
         playSnowStep(!!payload.isEcho);
+        break;
+      case 'bell':
+      case 'bellRung':
+        playBellNote(payload.note, (payload.actor ?? 0) > 0 || !!payload.isEcho);
+        break;
+      case 'melodyComplete': {
+        const notes = [523.25, 659.25, 783.99, 1046.5];
+        notes.forEach((n, i) => playCelesta(n, i * 0.085, 0.13, 1.05));
+        break;
+      }
+      case 'melodyReset':
+        playTone(440.0, { type: 'sine', gain: 0.08, duration: 0.22 });
+        playTone(349.23, { type: 'sine', gain: 0.07, delay: 0.08, duration: 0.28 });
         break;
       case 'wait':
         playCelesta(587.33, 0, 0.055, 0.24); // gentle D5 tick

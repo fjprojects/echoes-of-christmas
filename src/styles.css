@@ -181,17 +181,19 @@ canvas#game-canvas,
   display: flex;
   flex-direction: column;
   align-items: center;
-  min-width: 64px;
+  min-width: 72px;
 }
 
 .eoc-stat-label {
-  font-size: 0.64rem;
+  font-size: 0.66rem;
   text-transform: uppercase;
   letter-spacing: 0.12em;
   color: var(--eoc-text-dim);
 }
 
 .eoc-stat-value {
+  min-width: 2.2ch;
+  text-align: center;
   font-size: 1.08rem;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
@@ -369,14 +371,14 @@ canvas#game-canvas,
 
 kbd {
   display: inline-block;
-  padding: 2px 6px;
-  font-size: 0.68rem;
-  font-weight: 600;
+  padding: 2px 7px;
+  font-size: 0.72rem;
+  font-weight: 700;
   font-family: var(--eoc-font-ui);
   line-height: 1.25;
-  color: var(--eoc-text);
-  background: rgba(255, 255, 255, 0.09);
-  border: 1px solid rgba(220, 236, 255, 0.28);
+  color: #f7faff;
+  background: rgba(255, 255, 255, 0.13);
+  border: 1px solid rgba(226, 238, 255, 0.36);
   border-bottom-width: 2px;
   border-radius: 5px;
 }
@@ -394,12 +396,19 @@ kbd {
   font-weight: 600;
   box-shadow: 0 0 22px rgba(114, 230, 255, 0.24), var(--eoc-shadow-soft);
   backdrop-filter: blur(10px);
-  transition: transform 150ms ease, box-shadow 150ms ease;
+  transition: transform 150ms ease, box-shadow 150ms ease, opacity 150ms ease;
 }
 
-.eoc-bell-btn:hover {
+.eoc-bell-btn:hover:not(:disabled) {
   transform: translateY(-1px) scale(1.02);
   box-shadow: 0 0 28px rgba(114, 230, 255, 0.42), var(--eoc-shadow-soft);
+}
+
+.eoc-bell-btn:disabled {
+  opacity: 0.46;
+  cursor: not-allowed;
+  box-shadow: var(--eoc-shadow-soft);
+  border-color: rgba(164, 200, 232, 0.28);
 }
 
 .eoc-bell-icon {
@@ -622,9 +631,9 @@ kbd {
   align-items: center;
   justify-content: center;
   padding: 20px;
-  background: rgba(3, 8, 20, 0.66);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
+  background: rgba(3, 8, 20, 0.76);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
   pointer-events: auto;
   animation: eoc-fade-in 200ms ease;
 }
@@ -640,9 +649,9 @@ kbd {
   overflow-y: auto;
   padding: 24px 26px;
   border-radius: var(--eoc-radius-lg);
-  background: linear-gradient(180deg, rgba(16, 30, 56, 0.94), rgba(9, 18, 36, 0.96));
+  background: linear-gradient(180deg, rgba(14, 26, 50, 0.97), rgba(8, 16, 34, 0.98));
   border: 1px solid var(--eoc-brass-border);
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.58), var(--eoc-shadow-gold);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.66), var(--eoc-shadow-gold);
   animation: eoc-scale-in 240ms cubic-bezier(0.2, 1.15, 0.4, 1);
 }
 
@@ -764,22 +773,86 @@ kbd {
 
 .eoc-level-idea {
   margin: 4px 0 8px;
-  font-family: var(--eoc-font-display);
-  font-style: italic;
-  font-size: 0.84rem;
-  line-height: 1.38;
+  font-size: 0.85rem;
+  line-height: 1.42;
   color: var(--eoc-text-dim);
   flex: 1;
 }
 
 .eoc-level-meta {
   display: flex;
-  justify-content: space-between;
-  font-size: 0.74rem;
+  justify-content: flex-end;
+  font-size: 0.76rem;
   font-weight: 600;
   color: var(--eoc-gold-bright);
   padding-top: 8px;
   border-top: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+/* ---------- Prototype Metadata & Run Report Feedback ---------- */
+.eoc-proto-label {
+  display: inline-block;
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.11em;
+  text-transform: uppercase;
+  font-variant-numeric: tabular-nums;
+  color: rgba(214, 228, 252, 0.62);
+}
+
+.eoc-hud-proto {
+  padding: 0 4px;
+}
+
+.eoc-card-footer-meta {
+  margin-top: 18px;
+  text-align: center;
+}
+
+.eoc-header-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.eoc-proto-header {
+  padding: 4px 9px;
+  border-radius: 999px;
+  border: 1px solid rgba(214, 232, 255, 0.16);
+  background: rgba(8, 17, 36, 0.56);
+  white-space: nowrap;
+}
+
+.eoc-copy-status {
+  margin: 6px 0 0;
+  min-height: 1.2em;
+  font-size: 0.82rem;
+  font-weight: 600;
+  text-align: center;
+  color: var(--eoc-cyan);
+  opacity: 0;
+  transition: opacity 180ms ease;
+}
+
+.eoc-copy-status.is-visible {
+  opacity: 1;
+}
+
+.eoc-copy-fallback {
+  margin-top: 8px;
+}
+
+.eoc-copy-fallback textarea {
+  width: 100%;
+  resize: none;
+  padding: 8px 10px;
+  border-radius: var(--eoc-radius-sm);
+  border: 1px solid var(--eoc-glass-border);
+  background: rgba(5, 12, 26, 0.9);
+  color: var(--eoc-text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.78rem;
+  line-height: 1.45;
 }
 
 /* Rules Grid */
@@ -1005,5 +1078,162 @@ kbd {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+  }
+}
+
+/* ---------- Echo Choir Melody Bar & Intro Card ---------- */
+.eoc-choir-intro {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  max-width: min(680px, 100%);
+  padding: 10px 14px 10px 16px;
+  border-radius: var(--eoc-radius-md);
+  background: rgba(11, 22, 44, 0.90);
+  border: 1px solid rgba(248, 200, 90, 0.44);
+  box-shadow: var(--eoc-shadow-soft), 0 0 24px rgba(248, 200, 90, 0.14);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  pointer-events: auto;
+  animation: eoc-fade-in 240ms ease;
+}
+
+.eoc-choir-intro[hidden],
+.eoc-melody-bar[hidden] {
+  display: none;
+}
+
+.eoc-choir-intro-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 0.82rem;
+  line-height: 1.38;
+  color: var(--eoc-text-dim);
+}
+
+.eoc-choir-intro-lines p {
+  margin: 0;
+}
+
+.eoc-choir-intro-lines strong {
+  color: var(--eoc-gold-bright);
+  font-weight: 700;
+}
+
+.eoc-melody-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 14px;
+  border-color: rgba(248, 200, 90, 0.36);
+  flex-wrap: wrap;
+  justify-content: center;
+  pointer-events: auto;
+}
+
+.eoc-melody-bar.is-complete {
+  border-color: rgba(255, 224, 125, 0.85);
+  box-shadow: 0 0 26px rgba(255, 214, 108, 0.34), var(--eoc-shadow-soft);
+}
+
+.eoc-melody-bar.is-reset {
+  border-color: rgba(138, 180, 232, 0.68);
+  animation: eoc-melody-shake 320ms ease;
+}
+
+@keyframes eoc-melody-shake {
+  0%, 100% { transform: translateX(0); }
+  25% { transform: translateX(-4px); }
+  75% { transform: translateX(4px); }
+}
+
+.eoc-melody-label {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--eoc-text-dim);
+}
+
+.eoc-melody-notes {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.eoc-melody-arrow {
+  font-size: 0.82rem;
+  color: rgba(214, 228, 252, 0.55);
+}
+
+.eoc-note-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 0.82rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  border: 1.5px solid rgba(214, 228, 252, 0.28);
+  background: rgba(18, 34, 62, 0.78);
+  color: var(--eoc-text-dim);
+  transition: transform 180ms ease, background 180ms ease, color 180ms ease, border-color 180ms ease, box-shadow 180ms ease;
+}
+
+.eoc-note-pill.is-next {
+  border-color: var(--eoc-gold-bright);
+  color: var(--eoc-gold-bright);
+  box-shadow: 0 0 12px rgba(248, 200, 90, 0.34);
+}
+
+.eoc-note-pill.is-done {
+  background: linear-gradient(135deg, #ffe7a0, #e5a93c);
+  border-color: #fff3c4;
+  color: #1c1305;
+  box-shadow: 0 0 16px rgba(248, 200, 90, 0.48);
+  transform: scale(1.04);
+}
+
+.eoc-note-pill.eoc-note-g.is-done {
+  background: linear-gradient(135deg, #c6f8ff, #54cbe8);
+  border-color: #e6fcff;
+  color: #082032;
+  box-shadow: 0 0 16px rgba(124, 232, 255, 0.5);
+}
+
+.eoc-note-pill.eoc-note-e.is-done {
+  background: linear-gradient(135deg, #ffd6e0, #ec7592);
+  border-color: #fff0f4;
+  color: #2c0d16;
+  box-shadow: 0 0 16px rgba(255, 158, 178, 0.5);
+}
+
+.eoc-melody-status {
+  font-size: 0.78rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--eoc-text-dim);
+  min-width: 2.8ch;
+  text-align: center;
+}
+
+.eoc-melody-status.is-complete {
+  color: var(--eoc-gold-bright);
+}
+
+.eoc-melody-status.is-reset {
+  color: var(--eoc-cyan);
+}
+
+@media (max-width: 640px) {
+  .eoc-choir-intro {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+    padding: 10px 12px;
+  }
+  .eoc-choir-intro-lines {
+    font-size: 0.78rem;
   }
 }
