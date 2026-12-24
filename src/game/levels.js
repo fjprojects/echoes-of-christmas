@@ -7,14 +7,21 @@ import { compileLevel } from './simulation.js';
 function defineLevel(level) {
   const gateRules = {};
   for (const [gateId, rule] of Object.entries(level.gateRules)) {
-    gateRules[gateId] = Object.freeze({
+    const gateRule = {
       plates: Object.freeze([...(rule.plates ?? [])]),
       switches: Object.freeze([...(rule.switches ?? [])]),
-    });
+    };
+    if (rule.melody !== undefined) gateRule.melody = rule.melody;
+    gateRules[gateId] = Object.freeze(gateRule);
   }
+
+  const melody = Array.isArray(level.melody)
+    ? Object.freeze([...level.melody])
+    : level.melody;
 
   return Object.freeze({
     ...level,
+    ...(melody !== undefined ? { melody } : {}),
     map: Object.freeze([...level.map]),
     gateRules: Object.freeze(gateRules),
   });
@@ -87,6 +94,22 @@ export const RAW_LEVELS = Object.freeze([
       1: { plates: ['A'], switches: [] },
       2: { plates: ['B'], switches: [] },
       3: { plates: ['C'], switches: ['K'] },
+    },
+  }),
+  defineLevel({
+    id: 'echo-choir',
+    number: 4,
+    title: 'The Echo Choir',
+    objective: 'Play the bells in order: C, then G, then E. Then go through the gate.',
+    hint: 'Walk to the C bell and press R to rewind. Your echo will copy your walk. In the next try, wait for your echo to ring C. Then step on G and E.',
+    map: [
+      '############',
+      '#S.g.e.c.1T#',
+      '############',
+    ],
+    melody: ['C', 'G', 'E'],
+    gateRules: {
+      1: { plates: [], switches: [], melody: true },
     },
   }),
 ]);

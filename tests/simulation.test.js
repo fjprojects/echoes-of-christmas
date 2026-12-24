@@ -58,6 +58,64 @@ const PLATE_GATE_MAP = ['#########', '#S.A.1.T#', '#########'];
 const SWITCH_MAP = ['#######', '#S.K.T#', '#######'];
 const SWITCH_PLATE_GATE_MAP = ['#########', '#S.K.C3T#', '#########'];
 const GATE_HOLD_MAP = ['##########', '#S.A.1..T#', '##########'];
+const BELL_PRACTICE_MAP = [
+  '###########',
+  '#S.c.g.e.T#',
+  '###########',
+];
+const BELL_GATE_MAP = [
+  '############',
+  '#S.c.g.e.1T#',
+  '############',
+];
+const BELL_LAB_MAP = [
+  '#######',
+  '#.....#',
+  '#..e..#',
+  '#..g..#',
+  '#.cS..#',
+  '#....T#',
+  '#######',
+];
+const BELL_CROSS_MAP = [
+  '#####',
+  '#.e.#',
+  '#cSg#',
+  '#.T.#',
+  '#####',
+];
+
+function compileBellTest(map, melody = ['C', 'G', 'E'], gateRules = {}) {
+  return compileLevel(rawTestLevel(map, gateRules, { melody }));
+}
+
+function bellEvents(result) {
+  return result.events.filter((event) => event.type === 'bellRung');
+}
+
+function playerAloneCanSolve(level) {
+  const start = createAttempt(level, 0);
+  const queue = [start];
+  const seen = new Set([
+    `${start.positions[0].x},${start.positions[0].y}|${start.melodyProgress}`,
+  ]);
+  const actions = Object.values(ACTIONS);
+
+  while (queue.length > 0) {
+    const sim = queue.shift();
+    for (const action of actions) {
+      const result = step(level, sim, [action]);
+      if (result.solved) return true;
+      const player = result.sim.positions[0];
+      const key = `${player.x},${player.y}|${result.sim.melodyProgress}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      queue.push(result.sim);
+    }
+  }
+
+  return false;
+}
 
 // Reference solutions from the technical blueprint.
 const L1_TO_PLATE = [RIGHT, RIGHT];
@@ -82,9 +140,12 @@ const L3_TO_C = [
 ];
 const L3_SOLVE = [...L3_TO_C, LEFT, DOWN, ...repeat(LEFT, 4)];
 
+const ECHO_CHOIR_TO_C = repeat(RIGHT, 6);
+const ECHO_CHOIR_SOLVE = [...repeat(WAIT, 5), ...repeat(RIGHT, 9)];
+
 test('reference levels compile with the documented layout and gate wiring', () => {
-  assert.equal(RAW_LEVELS.length, 3);
-  assert.equal(LEVELS.length, 3);
+  assert.equal(RAW_LEVELS.length, 4);
+  assert.equal(LEVELS.length, 4);
   assert.ok(Object.isFrozen(RAW_LEVELS));
   assert.ok(Object.isFrozen(LEVELS));
 
@@ -102,6 +163,7 @@ test('reference levels compile with the documented layout and gate wiring', () =
       y: 4,
       requiresPlates: ['A'],
       requiresSwitches: [],
+      requiresMelody: false,
     },
   ]);
 
@@ -119,6 +181,7 @@ test('reference levels compile with the documented layout and gate wiring', () =
       y: 3,
       requiresPlates: ['A'],
       requiresSwitches: [],
+      requiresMelody: false,
     },
     {
       id: '2',
@@ -126,6 +189,7 @@ test('reference levels compile with the documented layout and gate wiring', () =
       y: 6,
       requiresPlates: ['A', 'B'],
       requiresSwitches: [],
+      requiresMelody: false,
     },
   ]);
 
@@ -145,6 +209,7 @@ test('reference levels compile with the documented layout and gate wiring', () =
       y: 2,
       requiresPlates: ['A'],
       requiresSwitches: [],
+      requiresMelody: false,
     },
     {
       id: '2',
@@ -152,6 +217,7 @@ test('reference levels compile with the documented layout and gate wiring', () =
       y: 4,
       requiresPlates: ['B'],
       requiresSwitches: [],
+      requiresMelody: false,
     },
     {
       id: '3',
@@ -159,12 +225,44 @@ test('reference levels compile with the documented layout and gate wiring', () =
       y: 7,
       requiresPlates: ['C'],
       requiresSwitches: ['K'],
+      requiresMelody: false,
     },
   ]);
 
   assert.equal(level3.plateAt.get('11,6'), 'C');
   assert.equal(level3.switchAt.get('12,8'), 'K');
   assert.equal(level3.gateAt.get('9,7'), '3');
+});
+
+test('The Echo Choir compiles with bells, melody, and a melody gate', () => {
+  const level = LEVELS[3];
+
+  assert.equal(level.id, 'echo-choir');
+  assert.equal(level.title, 'The Echo Choir');
+  assert.deepEqual([level.cols, level.rows], [12, 3]);
+  assert.deepEqual(level.spawn, { x: 1, y: 1 });
+  assert.deepEqual(level.goal, { x: 10, y: 1 });
+  assert.deepEqual(level.bells, [
+    { id: 'c', note: 'C', x: 7, y: 1 },
+    { id: 'e', note: 'E', x: 5, y: 1 },
+    { id: 'g', note: 'G', x: 3, y: 1 },
+  ]);
+  assert.deepEqual(level.melody, ['C', 'G', 'E']);
+  assert.deepEqual(level.plates, []);
+  assert.deepEqual(level.switches, []);
+  assert.deepEqual(level.gates, [
+    {
+      id: '1',
+      x: 9,
+      y: 1,
+      requiresPlates: [],
+      requiresSwitches: [],
+      requiresMelody: true,
+    },
+  ]);
+  assert.equal(level.bellAt.get('3,1'), level.bells[2]);
+  assert.equal(level.bellAt.get('5,1'), level.bells[1]);
+  assert.equal(level.bellAt.get('7,1'), level.bells[0]);
 });
 
 test('compileLevel rejects malformed maps and invalid gate wiring', () => {
@@ -190,7 +288,43 @@ test('compileLevel rejects malformed maps and invalid gate wiring', () => {
   invalid(rawTestLevel(['#######', '#S11.T#', '#######']), undefined, /more than one gate "1"/);
   invalid(rawTestLevel(['#######', '#S.1.T#', '#######']), {}, /needs a gateRules entry/);
   invalid(rawTestLevel(['#####', '#S.T#', '#####'], { 1: { plates: ['A'] } }), undefined, /missing gate "1"/);
-  invalid(rawTestLevel(['#######', '#S.1.T#', '#######'], { 1: { plates: [], switches: [] } }), undefined, /at least one plate or switch/);
+  invalid(rawTestLevel(['#######', '#S.1.T#', '#######'], { 1: { plates: [], switches: [] } }), undefined, /at least one plate, switch, or melody/);
+  invalid(
+    rawTestLevel(
+      ['#######', '#S.1.T#', '#######'],
+      { 1: { plates: [], switches: [], melody: false } },
+    ),
+    undefined,
+    /at least one plate, switch, or melody/,
+  );
+  invalid(rawTestLevel(['#######', '#Scc.T#', '#######']), undefined, /more than one bell "c"/);
+  invalid(
+    rawTestLevel(['#######', '#S.c.T#', '#######'], {}, { melody: 'C' }),
+    undefined,
+    /melody must be an array/,
+  );
+  invalid(
+    rawTestLevel(['#######', '#S.c.T#', '#######'], {}, { melody: ['G'] }),
+    undefined,
+    /unknown bell note "G"/,
+  );
+  invalid(
+    rawTestLevel(
+      ['########', '#S.c.1T#', '########'],
+      { 1: { melody: 'yes' } },
+      { melody: ['C'] },
+    ),
+    undefined,
+    /melody requirement must be true or false/,
+  );
+  invalid(
+    rawTestLevel(
+      ['########', '#S.c.1T#', '########'],
+      { 1: { melody: true } },
+    ),
+    undefined,
+    /requires a melody, but the level has no melody/,
+  );
   invalid(rawTestLevel(['#######', '#S.1.T#', '#######'], { 1: { plates: ['Z'] } }), undefined, /unknown plate "Z"/);
   invalid(rawTestLevel(['#######', '#S.1.T#', '#######'], { 1: { switches: ['K'] } }), undefined, /unknown switch "K"/);
   invalid(rawTestLevel(['#######', '#S.1.T#', '#######'], { 1: { plates: 'A' } }), undefined, /non-array plate/);
@@ -213,6 +347,7 @@ test('createAttempt creates independent actor positions and unlatched switches',
   }
   assert.notEqual(sim.positions[0], sim.positions[1]);
   assert.deepEqual(sim.latches, { K: false });
+  assert.equal(sim.melodyProgress, 0);
   assert.ok(Object.isFrozen(sim));
   assert.ok(Object.isFrozen(sim.positions));
   assert.ok(Object.isFrozen(sim.positions[0]));
@@ -569,6 +704,258 @@ test('gate 3 requires both the latched switch and a held plate supplied by an ec
   ]);
 });
 
+test('bells ring only when an actor steps onto them, not while standing on them', () => {
+  const level = compileBellTest(BELL_PRACTICE_MAP);
+  let sim = createAttempt(level);
+  let result = step(level, sim, [UP]);
+
+  assert.equal(result.sim.melodyProgress, 0);
+  assert.deepEqual(bellEvents(result), []);
+
+  result = step(level, result.sim, [RIGHT]);
+  assert.equal(result.sim.melodyProgress, 0);
+  assert.deepEqual(bellEvents(result), []);
+
+  result = step(level, result.sim, [RIGHT]);
+  assert.equal(result.sim.melodyProgress, 1);
+  assert.deepEqual(bellEvents(result), [
+    {
+      type: 'bellRung',
+      bellId: 'c',
+      note: 'C',
+      actor: 0,
+      x: 3,
+      y: 1,
+      progress: 1,
+    },
+  ]);
+
+  result = step(level, result.sim, [WAIT]);
+  assert.equal(result.sim.melodyProgress, 1);
+  assert.deepEqual(bellEvents(result), []);
+
+  result = step(level, result.sim, [LEFT]);
+  assert.equal(result.sim.melodyProgress, 1);
+  assert.deepEqual(bellEvents(result), []);
+
+  result = step(level, result.sim, [RIGHT]);
+  assert.equal(result.sim.melodyProgress, 1);
+  assert.equal(bellEvents(result).length, 1);
+  assert.equal(bellEvents(result)[0].note, 'C');
+});
+
+test('echoes ring bells when they replay their saved moves', () => {
+  const level = compileBellTest(BELL_PRACTICE_MAP);
+  const log = Object.freeze([RIGHT, RIGHT]);
+  let sim = createAttempt(level, 1);
+  let result = step(level, sim, [WAIT, getEchoAction(log, 0)]);
+
+  assert.equal(result.sim.melodyProgress, 0);
+  assert.deepEqual(bellEvents(result), []);
+
+  result = step(level, result.sim, [WAIT, getEchoAction(log, 1)]);
+  const events = bellEvents(result);
+  assert.equal(result.sim.melodyProgress, 1);
+  assert.equal(events.length, 1);
+  assert.equal(events[0].note, 'C');
+  assert.equal(events[0].actor, 1);
+});
+
+test('the same note counts once per turn when several actors ring it together', () => {
+  const level = compileBellTest(BELL_LAB_MAP, ['C', 'C']);
+  const sim = createAttempt(level, 2);
+  const result = step(level, sim, [WAIT, LEFT, LEFT]);
+
+  assert.equal(result.sim.melodyProgress, 1);
+  assert.equal(result.events.filter((event) => event.type === 'moved').length, 2);
+  const events = bellEvents(result);
+  assert.equal(events.length, 1);
+  assert.equal(events[0].actor, 1);
+  assert.equal(events[0].note, 'C');
+});
+
+test('simultaneous notes are checked player first, then echoes oldest to newest', () => {
+  const level = compileBellTest(BELL_CROSS_MAP);
+  const sim = createAttempt(level, 2);
+  const result = step(level, sim, [UP, LEFT, RIGHT]);
+
+  assert.equal(result.sim.melodyProgress, 2);
+  assert.deepEqual(
+    bellEvents(result).map(({ note, actor, progress }) => ({
+      note,
+      actor,
+      progress,
+    })),
+    [
+      { note: 'E', actor: 0, progress: 0 },
+      { note: 'C', actor: 1, progress: 1 },
+      { note: 'G', actor: 2, progress: 2 },
+    ],
+  );
+});
+
+test('wrong notes reset the melody, and a wrong C starts it again', () => {
+  const level = compileBellTest(BELL_LAB_MAP);
+  const controller = new GameController([level]);
+  controller.startGame();
+
+  playAll(controller, [UP]);
+  assert.equal(controller.sim.melodyProgress, 0);
+
+  playAll(controller, [DOWN, LEFT]);
+  assert.equal(controller.sim.melodyProgress, 1);
+
+  playAll(controller, [RIGHT, RIGHT, UP, UP, LEFT]);
+  assert.equal(controller.sim.melodyProgress, 0);
+
+  playAll(controller, [LEFT, DOWN, DOWN]);
+  assert.equal(controller.sim.melodyProgress, 1);
+
+  playAll(controller, [RIGHT, UP]);
+  assert.equal(controller.sim.melodyProgress, 2);
+
+  playAll(controller, [LEFT, DOWN]);
+  assert.equal(controller.sim.melodyProgress, 1);
+
+  playAll(controller, [RIGHT, UP]);
+  assert.equal(controller.sim.melodyProgress, 2);
+
+  playAll(controller, [UP]);
+  assert.equal(controller.sim.melodyProgress, 3);
+});
+
+test('the melody gate opens only after C, G, E and stays open during the attempt', () => {
+  const level = compileBellTest(BELL_GATE_MAP, ['C', 'G', 'E'], {
+    1: { melody: true },
+  });
+  const controller = new GameController([level]);
+  controller.startGame();
+
+  playAll(controller, [RIGHT, RIGHT]);
+  assert.equal(controller.sim.melodyProgress, 1);
+  assert.equal(controller.world.gates['1'], false);
+
+  playAll(controller, [RIGHT, RIGHT]);
+  assert.equal(controller.sim.melodyProgress, 2);
+  assert.equal(controller.world.gates['1'], false);
+
+  const completed = playAll(controller, [RIGHT, RIGHT]);
+  assert.equal(controller.sim.melodyProgress, 3);
+  assert.equal(controller.world.gates['1'], true);
+  assert.ok(
+    completed.events.some(
+      (event) => event.type === 'gateOpened' && event.gateId === '1',
+    ),
+  );
+
+  playAll(controller, [LEFT, LEFT, RIGHT, RIGHT]);
+  assert.equal(controller.sim.melodyProgress, 3);
+  assert.equal(controller.world.gates['1'], true);
+
+  playAll(controller, [RIGHT, RIGHT, RIGHT]);
+  assert.equal(controller.phase, PHASES.SOLVED);
+});
+
+test('a gate that opens this turn cannot be entered until the next turn', () => {
+  const level = compileLevel(
+    rawTestLevel(
+      ['#########', '#S..e1.T#', '#########'],
+      { 1: { melody: true } },
+      { melody: ['E'] },
+    ),
+  );
+  const sim = Object.freeze({
+    tick: 5,
+    positions: Object.freeze([
+      Object.freeze({ x: 4, y: 1 }),
+      Object.freeze({ x: 3, y: 1 }),
+    ]),
+    latches: Object.freeze({}),
+    melodyProgress: 0,
+  });
+
+  const result = step(level, sim, [RIGHT, RIGHT]);
+  assert.equal(result.sim.melodyProgress, 1);
+  assert.deepEqual(result.sim.positions[0], { x: 4, y: 1 });
+  assert.ok(
+    result.events.some(
+      (event) =>
+        event.type === 'blocked' && event.actor === 0 && event.gateId === '1',
+    ),
+  );
+  assert.ok(
+    result.events.some(
+      (event) => event.type === 'bellRung' && event.actor === 1 && event.note === 'E',
+    ),
+  );
+  assert.ok(
+    result.events.some(
+      (event) => event.type === 'gateOpened' && event.gateId === '1',
+    ),
+  );
+  assert.equal(deriveWorld(level, result.sim).gates['1'], true);
+
+  const next = step(level, result.sim, [RIGHT, WAIT]);
+  assert.deepEqual(next.sim.positions[0], { x: 5, y: 1 });
+});
+
+test('rewind clears melody progress and closes the gate while keeping echoes', () => {
+  const level = compileBellTest(BELL_GATE_MAP, ['C', 'G', 'E'], {
+    1: { melody: true },
+  });
+  const controller = new GameController([level]);
+  controller.startGame();
+
+  playAll(controller, repeat(RIGHT, 6));
+  assert.equal(controller.sim.melodyProgress, 3);
+  assert.equal(controller.world.gates['1'], true);
+  assert.deepEqual(controller.recording, repeat(RIGHT, 6));
+
+  const reset = rewind(controller);
+  assert.equal(reset.echoCount, 1);
+  assert.equal(controller.tick, 0);
+  assert.equal(controller.sim.melodyProgress, 0);
+  assert.equal(controller.world.gates['1'], false);
+  assert.deepEqual(controller.echoLogs, [repeat(RIGHT, 6)]);
+  assert.deepEqual(controller.recording, []);
+
+  playAll(controller, repeat(WAIT, 6));
+  assert.equal(controller.sim.melodyProgress, 3);
+  assert.equal(controller.world.gates['1'], true);
+  assert.equal(controller.echoCount, 1);
+});
+
+test('The Echo Choir solution uses one echo and finishes on turn 14', () => {
+  const controller = new GameController([LEVELS[3]]);
+  controller.startGame();
+  assert.equal(controller.level.id, 'echo-choir');
+
+  playAll(controller, ECHO_CHOIR_TO_C);
+  assert.deepEqual(controller.sim.positions[0], { x: 7, y: 1 });
+  assert.equal(controller.sim.melodyProgress, 1);
+
+  const reset = rewind(controller);
+  assert.equal(reset.echoCount, 1);
+  assert.equal(controller.tick, 0);
+  assert.equal(controller.sim.melodyProgress, 0);
+  assert.equal(controller.world.gates['1'], false);
+
+  const finish = playAll(controller, ECHO_CHOIR_SOLVE);
+  assert.equal(finish.solved, true);
+  assert.equal(controller.phase, PHASES.SOLVED);
+  assert.equal(controller.tick, 14);
+  assert.equal(controller.sim.melodyProgress, 3);
+  assert.equal(controller.world.gates['1'], true);
+  assert.deepEqual(controller.sim.positions, [
+    { x: 10, y: 1 },
+    { x: 7, y: 1 },
+  ]);
+});
+
+test('the Echo Choir corridor cannot be solved by the player alone', () => {
+  assert.equal(playerAloneCanSolve(LEVELS[3]), false);
+});
+
 test('Level 1 reference solution completes on tick 16 and unlocks the next level', () => {
   const controller = new GameController(LEVELS);
   controller.startGame();
@@ -744,6 +1131,13 @@ test('campaign flow: completion, replay, reset guards, and defensive getters', (
   playAll(controller, L3_TO_C);
   rewind(controller);
   playAll(controller, L3_SOLVE);
+  assert.equal(controller.nextLevel().complete, false);
+  assert.equal(controller.levelIndex, 3);
+
+  playAll(controller, ECHO_CHOIR_TO_C);
+  rewind(controller);
+  playAll(controller, ECHO_CHOIR_SOLVE);
+  assert.equal(controller.phase, PHASES.SOLVED);
 
   const done = controller.nextLevel();
   assert.equal(done.accepted, true);
@@ -846,7 +1240,7 @@ test('pause, resume, restart room, level select, and return to title keep state 
   assert.equal(controller.tick, 0);
   assert.equal(controller.echoCount, 0);
   assert.equal(controller.resetTimeline().reason, 'empty-recording');
-  assert.throws(() => controller.selectLevel(3), /out of range/);
+  assert.throws(() => controller.selectLevel(4), /out of range/);
   assert.throws(() => controller.selectLevel(1.5), /integer/);
 
   playAll(controller, [UP, UP]);

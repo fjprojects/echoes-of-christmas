@@ -10,6 +10,7 @@ const TILE = Object.freeze({
 
 const GATE_TILE = /^[0-9]$/;
 const PLATE_TILE = /^[A-Z]$/;
+const BELL_TILE = /^[a-g]$/;
 
 function tileKey(x, y) {
   return `${x},${y}`;
@@ -55,6 +56,28 @@ function readRequirementList(value, { kind, gateId, knownIds, levelId }) {
   return Object.freeze(requirements);
 }
 
+function readMelody(value, { knownNotes, levelId }) {
+  if (value === undefined) return Object.freeze([]);
+
+  if (!Array.isArray(value)) {
+    throw new Error(
+      `Level "${levelId}" melody must be an array of bell notes.`,
+    );
+  }
+
+  const melody = [];
+  for (const note of value) {
+    if (typeof note !== 'string' || !knownNotes.has(note)) {
+      throw new Error(
+        `Level "${levelId}" melody references unknown bell note "${String(note)}".`,
+      );
+    }
+    melody.push(note);
+  }
+
+  return Object.freeze(melody);
+}
+
 /**
  * Validates a raw level and compiles its ASCII map into lookup-friendly data.
  *
@@ -62,7 +85,7 @@ function readRequirementList(value, { kind, gateId, knownIds, levelId }) {
  *   #  wall              .  floor
  *   S  spawn (one)       T  objective tree (one)
  *   A-Z pressure plates  K  latch switch (one per map)
- *   0-9 gates
+ *   a-g musical bells    0-9 gates
  *
  * Every non-wall tile is walkable unless a closed gate occupies it. The outer
  * border must be walls, which keeps accidental map leaks easy to spot.
@@ -110,9 +133,11 @@ export function compileLevel(rawLevel) {
 
   const walkable = [];
   const plates = [];
+  const bells = [];
   const switches = [];
   const gateTiles = [];
   const plateIds = new Set();
+  const bellIds = new Set();
   const gateIds = new Set();
   let spawn = null;
   let goal = null;
@@ -192,6 +217,17 @@ export function compileLevel(rawLevel) {
         continue;
       }
 
+      if (BELL_TILE.test(char)) {
+        if (bellIds.has(char)) {
+          throw new Error(`Level "${levelId}" has more than one bell "${char}".`);
+        }
+        bellIds.add(char);
+        bells.push(
+          Object.freeze({ id: char, note: char.toUpperCase(), x, y }),
+        );
+        continue;
+      }
+
       throw new Error(
         `Level "${levelId}" has unsupported tile "${char}" at (${x},${y}).`,
       );
@@ -210,7 +246,13 @@ export function compileLevel(rawLevel) {
   // Compile lists in a canonical ID order rather than map scan order so that
   // events, derived objects, and UI listings stay predictable (A, B, C / 1, 2).
   plates.sort(compareIds);
+  bells.sort(compareIds);
   gateTiles.sort(compareIds);
+
+  const melody = readMelody(rawLevel.melody, {
+    knownNotes: new Set(bells.map((bell) => bell.note)),
+    levelId,
+  });
 
   const gateRules = rawLevel.gateRules ?? {};
   if (!isPlainObject(gateRules)) {
@@ -248,10 +290,25 @@ export function compileLevel(rawLevel) {
       knownIds: switchIds,
       levelId,
     });
-
-    if (requiresPlates.length === 0 && requiresSwitches.length === 0) {
+    if (rule.melody !== undefined && typeof rule.melody !== 'boolean') {
       throw new Error(
-        `Level "${levelId}": gate "${gateTile.id}" must require at least one plate or switch.`,
+        `Level "${levelId}": gate "${gateTile.id}" melody requirement must be true or false.`,
+      );
+    }
+    const requiresMelody = rule.melody === true;
+    if (requiresMelody && melody.length === 0) {
+      throw new Error(
+        `Level "${levelId}": gate "${gateTile.id}" requires a melody, but the level has no melody.`,
+      );
+    }
+
+    if (
+      requiresPlates.length === 0 &&
+      requiresSwitches.length === 0 &&
+      !requiresMelody
+    ) {
+      throw new Error(
+        `Level "${levelId}": gate "${gateTile.id}" must require at least one plate, switch, or melody.`,
       );
     }
 
@@ -262,6 +319,7 @@ export function compileLevel(rawLevel) {
         y: gateTile.y,
         requiresPlates,
         requiresSwitches,
+        requiresMelody,
       }),
     );
   }
@@ -274,6 +332,11 @@ export function compileLevel(rawLevel) {
   const switchAt = new Map();
   for (const entry of switches) {
     switchAt.set(tileKey(entry.x, entry.y), entry.id);
+  }
+
+  const bellAt = new Map();
+  for (const bell of bells) {
+    bellAt.set(tileKey(bell.x, bell.y), bell);
   }
 
   const gateAt = new Map();
@@ -293,9 +356,12 @@ export function compileLevel(rawLevel) {
     spawn,
     goal,
     plates: Object.freeze(plates),
+    bells: Object.freeze(bells),
     switches: Object.freeze(switches),
     gates: Object.freeze(gates),
+    melody,
     plateAt,
+    bellAt,
     switchAt,
     gateAt,
   });
@@ -325,6 +391,7 @@ export function createAttempt(level, echoCount = 0) {
     tick: 0,
     positions: Object.freeze(positions),
     latches: Object.freeze(latches),
+    melodyProgress: 0,
   });
 }
 
@@ -343,8 +410,8 @@ export function getEchoAction(log, tick) {
 }
 
 /**
- * Derives every plate, latch, and gate value from positions plus latches.
- * Gates are a pure function of their requirements, never independent timers.
+ * Derives every plate, latch, and gate value from positions, latches, and
+ * melody progress. Gates are a pure function of their requirements.
  */
 export function deriveWorld(level, sim) {
   const occupied = new Set();
@@ -362,11 +429,16 @@ export function deriveWorld(level, sim) {
     latches[entry.id] = sim.latches[entry.id] === true;
   }
 
+  const melodyProgress = sim.melodyProgress ?? 0;
+  const melodyComplete =
+    level.melody.length > 0 && melodyProgress >= level.melody.length;
+
   const gates = {};
   for (const gate of level.gates) {
     gates[gate.id] =
       gate.requiresPlates.every((id) => plates[id] === true) &&
-      gate.requiresSwitches.every((id) => latches[id] === true);
+      gate.requiresSwitches.every((id) => latches[id] === true) &&
+      (gate.requiresMelody !== true || melodyComplete);
   }
 
   return Object.freeze({
@@ -398,6 +470,9 @@ function assertSimState(sim) {
   if (!isPlainObject(sim.latches)) {
     throw new TypeError('Simulation latches must be an object.');
   }
+  if (!Number.isInteger(sim.melodyProgress) || sim.melodyProgress < 0) {
+    throw new TypeError('Simulation melody progress must be a non-negative integer.');
+  }
 }
 
 /**
@@ -405,7 +480,8 @@ function assertSimState(sim) {
  *
  * Gate checks use the world derived from the state at the START of the tick.
  * All intents then resolve against that same snapshot, positions commit
- * together, switches latch, and the resulting world becomes visible next tick.
+ * together, bells ring in actor order, switches latch, and the resulting world
+ * becomes visible next tick.
  *
  * @param {object} level compiled level
  * @param {object} sim current simulation state
@@ -434,6 +510,7 @@ export function step(level, sim, intents) {
   const beforeWorld = deriveWorld(level, sim);
   const events = [];
   const nextPositions = [];
+  const bellEntries = [];
 
   for (let actor = 0; actor < sim.positions.length; actor += 1) {
     const position = sim.positions[actor];
@@ -483,6 +560,44 @@ export function step(level, sim, intents) {
       to: { x: tx, y: ty },
     });
     nextPositions.push(Object.freeze({ x: tx, y: ty }));
+
+    const bell = level.bellAt.get(tileKey(tx, ty));
+    if (bell !== undefined) {
+      bellEntries.push({ bell, actor });
+    }
+  }
+
+  // Bells are checked in actor order. The same note counts only once per tick,
+  // even if several actors step onto it together.
+  const seenNotes = new Set();
+  const uniqueBellEntries = [];
+  for (const entry of bellEntries) {
+    if (seenNotes.has(entry.bell.note)) continue;
+    seenNotes.add(entry.bell.note);
+    uniqueBellEntries.push(entry);
+  }
+
+  let nextMelodyProgress = sim.melodyProgress;
+  for (const { bell, actor } of uniqueBellEntries) {
+    if (nextMelodyProgress < level.melody.length) {
+      if (bell.note === level.melody[nextMelodyProgress]) {
+        nextMelodyProgress += 1;
+      } else if (bell.note === level.melody[0]) {
+        nextMelodyProgress = 1;
+      } else {
+        nextMelodyProgress = 0;
+      }
+    }
+
+    events.push({
+      type: 'bellRung',
+      bellId: bell.id,
+      note: bell.note,
+      actor,
+      x: bell.x,
+      y: bell.y,
+      progress: nextMelodyProgress,
+    });
   }
 
   // Copy only canonical switches, then latch any switch newly occupied by
@@ -508,6 +623,7 @@ export function step(level, sim, intents) {
     tick: sim.tick + 1,
     positions: Object.freeze(nextPositions),
     latches: Object.freeze(nextLatches),
+    melodyProgress: nextMelodyProgress,
   });
   const afterWorld = deriveWorld(level, nextSim);
 

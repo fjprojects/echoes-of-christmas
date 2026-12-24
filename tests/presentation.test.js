@@ -6,7 +6,7 @@ import { LEVELS } from '../src/game/levels.js';
 import { GameController } from '../src/game/gameController.js';
 import { controllerToPresentationState } from '../src/presentation/renderer.js';
 
-const { UP, DOWN, LEFT, RIGHT } = ACTIONS;
+const { UP, DOWN, LEFT, RIGHT, WAIT } = ACTIONS;
 
 const repeat = (action, count) => Array(count).fill(action);
 
@@ -27,6 +27,8 @@ const L3_TO_C = [
   UP,
 ];
 const L3_SOLVE = [...L3_TO_C, LEFT, DOWN, ...repeat(LEFT, 4)];
+const ECHO_CHOIR_TO_C = repeat(RIGHT, 6);
+const ECHO_CHOIR_SOLVE = [...repeat(WAIT, 5), ...repeat(RIGHT, 9)];
 
 function playAll(controller, actions) {
   for (const action of actions) {
@@ -164,6 +166,28 @@ test('controllerToPresentationState includes multi-plate gates, switches, and vi
   assert.equal(snapshot.screen, 'levelComplete');
   assert.equal(snapshot.treeTier, 3);
   assert.equal(snapshot.turn, 31);
+
+  const next = controller.nextLevel();
+  assert.equal(next.accepted, true);
+  assert.equal(next.complete, false);
+  snapshot = controllerToPresentationState(controller);
+  assert.equal(snapshot.screen, 'playing');
+  assert.equal(snapshot.levelIndex, 3);
+  assert.equal(snapshot.levelId, 'echo-choir');
+  assert.equal(snapshot.levelName, 'The Echo Choir');
+  assert.equal(snapshot.levelSubtitle, 'Level 4');
+  assert.equal(snapshot.gridWidth, 12);
+  assert.equal(snapshot.gridHeight, 3);
+  assert.equal(snapshot.gates[0].open, false);
+
+  playAll(controller, ECHO_CHOIR_TO_C);
+  assert.equal(controller.resetTimeline().accepted, true);
+  playAll(controller, ECHO_CHOIR_SOLVE);
+  snapshot = controllerToPresentationState(controller);
+  assert.equal(snapshot.screen, 'levelComplete');
+  assert.equal(snapshot.turn, 14);
+  assert.equal(snapshot.treeTier, 3);
+  assert.equal(snapshot.gates[0].open, true);
 
   const complete = controller.nextLevel();
   assert.equal(complete.complete, true);
