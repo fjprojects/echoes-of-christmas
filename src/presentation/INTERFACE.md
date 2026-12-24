@@ -7,8 +7,30 @@ These modules own all visuals, Canvas rendering, procedural art, particles, UI o
 - `src/presentation/art.js` — Palette, typography helpers, colorblind-safe glyph catalog, and procedural Canvas drawing routines (sky, aurora, hills, cottages, trees, Great Everlight, flagstones, plates, gates, Star Socket, Nell, Frost Echoes).
 - `src/presentation/effects.js` — Particle & visual effect system (snowfall, chimney smoke, snow footprints/trails, echo spawn ripples, rewind wave, plate/gate bursts, light-thread beads, tree-tier bloom ribbon, victory celebration).
 - `src/presentation/renderer.js` — Main Canvas controller with responsive DPR sizing (`ResizeObserver`), offscreen static background cache, smooth visual actor interpolation decoupled from discrete grid state, reduced-motion awareness, and ambient title/victory scene rendering.
-- `src/presentation/audio.js` — Procedural Web Audio synthesizer (celesta/glockenspiel chimes, snow footsteps, musical C/G/E bell chimes with duplicate-note debounce, brass gate chimes, rewind shimmer, victory fanfare, optional ambient pad) with mute persistence.
+- `src/presentation/audio.js` — Original adaptive procedural Web Audio soundtrack (*"Mistlewick Nocturne"*), separate Music & SFX volume buses, Echo Choir C/G/E bell chimes (60ms debounce), victory fanfare, and single active controller registry (`getActiveAudio()`).
+- `src/presentation/santa.js` — Santa storyteller for all 4 levels (`first-echo`, `two-hands`, `lantern-grove`, `echo-choir`) with warm prewritten fallback dialogue, safe optional server-side AI endpoint adapter (zero API keys in browser code), caching, timeout fallback, and non-overlapping Web Speech API voice output.
 - `src/presentation/buildInfo.js` — Single central config for `PROTOTYPE_ID` (`PROTO-01`), `BUILD_ID` (from Vite/Vercel/Git metadata, falling back to `LOCAL`), `formatLevelCode()`, and `formatRunReport()`.
+
+### Optional Secure AI Endpoint Contract (Not Yet Deployed)
+
+This repository is currently a static Vite app with **no backend** or Vercel serverless function. `santa.js` never stores or sends any API key from the browser. When you add a server endpoint (for example `api/santa.js` on Vercel), set `VITE_SANTA_API_URL=/api/santa` and accept:
+
+```json
+POST /api/santa
+{
+  "levelId": "echo-choir",
+  "levelName": "The Echo Choir",
+  "objective": "Play the bells in order: C, then G, then E. Then go through the gate.",
+  "story": "...",
+  "mechanics": ["musical-bells", "melody-order", "echo", "rewind", "melody-gate"],
+  "melody": ["C", "G", "E"],
+  "progress": { "turn": 0, "echoCount": 0, "melodyProgress": 0, "progressTag": "" },
+  "type": "intro" | "hint" | "encouragement" | "victory",
+  "rules": "..."
+}
+```
+
+Return `{ "text": "Short friendly Santa line in simple English." }`. If the endpoint is absent, slow (`>2.5s`), or fails, `santa.js` automatically falls back to its verified prewritten scripts and caches the result.
 - `src/presentation/ui.js` — Premium indie-game UI layer (opening title screen, level select, instructions, minimal HUD, echo choir pips, control keycap strip, touch controls, whisper/hint strip, pause menu, level complete & final victory screens, optional AutoAnimate & Driver.js integration with graceful built-in fallbacks).
 - `src/styles.css` — Midnight-blue, snow, brass, frost-cyan, and warm-gold visual theme, responsive layout, accessibility focus rings, and `prefers-reduced-motion` support.
 

@@ -1271,3 +1271,113 @@ kbd {
   opacity: 0.72;
   color: var(--eoc-text-dim);
 }
+
+/* ---------- Santa Storyteller Card ---------- */
+.eoc-santa-card,
+.eoc-santa-inline {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  text-align: left;
+  padding: 10px 13px;
+  border-radius: var(--eoc-radius-md);
+  background: rgba(11, 22, 44, 0.90);
+  border: 1px solid rgba(246, 201, 99, 0.40);
+  box-shadow: var(--eoc-shadow-soft);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  pointer-events: auto;
+}
+
+.eoc-santa-card {
+  max-width: min(680px, 100%);
+  animation: eoc-fade-in 240ms ease;
+}
+
+.eoc-santa-inline {
+  width: 100%;
+  margin: 4px 0 10px;
+}
+
+.eoc-santa-card[hidden],
+.eoc-santa-inline[hidden] {
+  display: none;
+}
+
+.eoc-santa-avatar {
+  width: 40px;
+  height: 40px;
+  flex-shrink: 0;
+  filter: drop-shadow(0 0 10px rgba(246, 201, 99, 0.25));
+}
+
+.eoc-santa-avatar svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.eoc-santa-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.eoc-santa-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 3px;
+}
+
+.eoc-santa-name {
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  color: var(--eoc-gold-bright);
+}
+
+.eoc-santa-controls {
+  display: inline-flex;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.eoc-santa-btn {
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(214, 232, 255, 0.26);
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--eoc-text);
+  font-size: 0.68rem;
+  font-weight: 600;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+
+.eoc-santa-btn:hover {
+  background: rgba(246, 201, 99, 0.20);
+  border-color: var(--eoc-brass-border);
+}
+
+.eoc-santa-text {
+  margin: 0;
+  font-size: 0.84rem;
+  line-height: 1.42;
+  color: var(--eoc-text);
+}
+
+@media (max-width: 640px) {
+  .eoc-santa-card {
+    padding: 8px 10px;
+    gap: 9px;
+  }
+  .eoc-santa-avatar {
+    width: 34px;
+    height: 34px;
+  }
+  .eoc-santa-text {
+    font-size: 0.78rem;
+  }
+}
