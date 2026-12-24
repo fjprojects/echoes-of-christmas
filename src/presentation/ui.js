@@ -631,8 +631,9 @@ export function createGameUI(root, options = {}) {
   }
 
   function buildAudioToggleRow() {
-    const musicOn = !muted && !musicMuted;
-    const sfxOn = !muted && !sfxMuted;
+    const musicOn = !musicMuted;
+    const sfxOn = !sfxMuted;
+    const voiceOn = !santa.isVoiceMuted();
     return `
       <div class="eoc-audio-row" role="group" aria-label="Audio settings">
         <button type="button" class="eoc-btn eoc-btn-ghost eoc-btn-sm eoc-audio-pill ${musicOn ? 'is-on' : 'is-off'}" data-action="toggle-music" aria-pressed="${musicOn ? 'true' : 'false'}">
@@ -640,6 +641,9 @@ export function createGameUI(root, options = {}) {
         </button>
         <button type="button" class="eoc-btn eoc-btn-ghost eoc-btn-sm eoc-audio-pill ${sfxOn ? 'is-on' : 'is-off'}" data-action="toggle-sfx" aria-pressed="${sfxOn ? 'true' : 'false'}">
           Sound Effects: ${sfxOn ? 'On' : 'Off'}
+        </button>
+        <button type="button" class="eoc-btn eoc-btn-ghost eoc-btn-sm eoc-audio-pill ${voiceOn ? 'is-on' : 'is-off'}" data-action="santa-voice" aria-pressed="${voiceOn ? 'true' : 'false'}">
+          Santa Voice: ${voiceOn ? 'On' : 'Off'}
         </button>
       </div>
     `;
@@ -892,6 +896,9 @@ export function createGameUI(root, options = {}) {
       html = buildVictoryOverlay();
     }
     elOverlayHost.innerHTML = html;
+    getActiveAudio()?.syncState?.(
+      modalView === 'levelSelect' ? { ...state, screen: 'levelSelect' } : state
+    );
   }
 
   function updateState(nextState) {
@@ -1336,12 +1343,18 @@ export function createGameUI(root, options = {}) {
         santa.setVoiceMuted(nextVoiceMuted);
         if (!nextVoiceMuted) santa.replay();
         renderSantaCard();
-        const inlineBtn = elOverlayHost.querySelector('[data-action="santa-voice"]');
-        if (inlineBtn) {
-          const voiceOn = !muted && !nextVoiceMuted;
-          inlineBtn.textContent = `Voice: ${voiceOn ? 'On' : 'Off'}`;
-          inlineBtn.setAttribute('aria-pressed', voiceOn ? 'true' : 'false');
-        }
+        root.querySelectorAll('[data-action="santa-voice"]').forEach((btn) => {
+          const isPill = btn.classList.contains('eoc-audio-pill');
+          const voiceOn = !nextVoiceMuted;
+          btn.textContent = isPill
+            ? `Santa Voice: ${voiceOn ? 'On' : 'Off'}`
+            : `Voice: ${voiceOn ? 'On' : 'Off'}`;
+          btn.setAttribute('aria-pressed', voiceOn ? 'true' : 'false');
+          if (isPill) {
+            btn.classList.toggle('is-on', voiceOn);
+            btn.classList.toggle('is-off', !voiceOn);
+          }
+        });
         break;
       }
       case 'santa-replay':

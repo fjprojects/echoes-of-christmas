@@ -118,13 +118,15 @@ export function createAudio(options = {}) {
     if (muted || musicMuted) return 0;
     if (scene === 'paused') return 0.14;
     if (scene === 'levelComplete' || scene === 'victory') return 0.18;
-    if (scene === 'title') return 0.36;
+    if (scene === 'levelSelect') return 0.40;
+    if (scene === 'title') return 0.30; // Quiet magical opening story
     return 0.42;
   }
 
   function computeFilterFreq() {
     if (scene === 'paused') return 720;
-    if (scene === 'title') return 2200;
+    if (scene === 'title') return 2050;
+    if (scene === 'levelSelect') return 3150;
     if (scene === 'victory') return 4200;
     return isChoirLevel ? 2900 : 2700;
   }
@@ -286,6 +288,27 @@ export function createAudio(options = {}) {
     playTone(freq * 3, { type: 'sine', gain: vol * 0.09, duration: 0.36, attack: 0.005, bus: 'sfx' });
   }
 
+  /** Delicate soft sleigh-bell glint on the music bus for winter atmosphere. */
+  function playSleighGlint(gain = 0.018) {
+    const c = ensureContext();
+    if (!c || muted || musicMuted || !musicFilter || !noiseBuffer) return;
+    const start = c.currentTime;
+    const src = c.createBufferSource();
+    src.buffer = noiseBuffer;
+    const hp = c.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.value = 5400;
+    const env = c.createGain();
+    env.gain.setValueAtTime(0.0001, start);
+    env.gain.linearRampToValueAtTime(gain, start + 0.012);
+    env.gain.exponentialRampToValueAtTime(0.0001, start + 0.11);
+    src.connect(hp);
+    hp.connect(env);
+    env.connect(musicFilter);
+    src.start(start);
+    src.stop(start + 0.12);
+  }
+
   /** One scheduler tick of the original adaptive Christmas soundtrack. */
   function tickMusic() {
     if (destroyed || muted || musicMuted || !ctx || ctx.state !== 'running') return;
@@ -306,13 +329,19 @@ export function createAudio(options = {}) {
       playCelesta(note, 0, isChoirLevel ? 0.055 : 0.072, 1.35, 'music');
     }
 
+    // Welcoming winter shimmer on Level Select
+    if (scene === 'levelSelect' && stepIdx % 4 === 2) {
+      playCelesta(chord.arp[Math.floor((stepIdx % 8) / 2)], 0, 0.028, 0.85, 'music');
+      if (stepIdx % 8 === 2) playSleighGlint(0.014);
+    }
+
     // Layer 1 (1+ Echo): Delicate harp-like arpeggio counter-voice
     if (echoCount >= 1 && scene === 'playing' && stepIdx % 2 === 1) {
       const arpNote = chord.arp[Math.floor((stepIdx % 8) / 2)];
       playCelesta(arpNote, 0, isChoirLevel ? 0.022 : 0.036, 0.72, 'music');
     }
 
-    // Layer 2 (2+ Echoes): Warm cello bass undertone + high frosty bell shimmer
+    // Layer 2 (2+ Echoes): Warm cello bass undertone, frosty shimmer & sleigh glint
     if (echoCount >= 2 && scene === 'playing') {
       if (stepIdx % 8 === 0 || stepIdx % 8 === 4) {
         playTone(chord.bass, {
@@ -325,6 +354,9 @@ export function createAudio(options = {}) {
       }
       if (stepIdx % 8 === 6) {
         playCelesta(chord.pad[3] * 2, 0, 0.024, 1.5, 'music');
+      }
+      if (stepIdx % 8 === 2 || stepIdx % 8 === 6) {
+        playSleighGlint(0.016);
       }
     }
 

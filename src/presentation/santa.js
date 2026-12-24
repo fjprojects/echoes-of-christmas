@@ -260,8 +260,18 @@ export function createSantaStoryteller(options = {}) {
       utter.pitch = 0.88;
       utter.volume = 0.92;
       utter.onstart = () => { speaking = true; };
-      utter.onend = () => { speaking = false; };
-      utter.onerror = () => { speaking = false; };
+      utter.onend = () => {
+        speaking = false;
+        const cur = getSantaPose();
+        if (cur === 'talking' || cur === 'pointing' || cur === 'thinking') {
+          setSantaPose('idle', 0);
+        }
+      };
+      utter.onerror = () => {
+        speaking = false;
+        const cur = getSantaPose();
+        if (cur === 'talking') setSantaPose('idle', 0);
+      };
       window.speechSynthesis.speak(utter);
       return true;
     } catch {
