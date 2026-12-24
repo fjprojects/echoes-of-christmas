@@ -1,5 +1,14 @@
+import './styles.css';
+
 import { ACTIONS } from './game/actions.js';
 import { GameController, PHASES } from './game/gameController.js';
+import { LEVELS } from './game/levels.js';
+import { createAudio } from './presentation/audio.js';
+import {
+  controllerToPresentationState,
+  createRenderer,
+} from './presentation/renderer.js';
+import { createGameUI } from './presentation/ui.js';
 
 const { UP, DOWN, LEFT, RIGHT, WAIT } = ACTIONS;
 
@@ -20,407 +29,400 @@ const KEY_ACTIONS = new Map([
   ['.', WAIT],
 ]);
 
-const ACTION_GLYPHS = Object.freeze({
-  [UP]: '↑',
-  [DOWN]: '↓',
-  [LEFT]: '←',
-  [RIGHT]: '→',
-  [WAIT]: '•',
+const UI_DIRECTIONS = Object.freeze({
+  up: UP,
+  down: DOWN,
+  left: LEFT,
+  right: RIGHT,
+  wait: WAIT,
 });
 
-const stageEl = document.getElementById('stage');
-const panelsEl = document.getElementById('panels');
-const statusEl = document.getElementById('status');
+const ACTION_DIRECTIONS = Object.freeze({
+  [UP]: 'up',
+  [DOWN]: 'down',
+  [LEFT]: 'left',
+  [RIGHT]: 'right',
+});
 
-const controller = new GameController();
+const UI_LEVELS = Object.freeze(
+  LEVELS.map((level, index) => ({
+    index,
+    id: level.id,
+    name: level.title,
+    subtitle: `Level ${level.number ?? index + 1}`,
+    treeTier: index + 1,
+    minEchoes: index + 1,
+    idea: level.objective,
+    objective: level.objective,
+  })),
+);
 
-function el(tag, className = '', text = '') {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text) node.textContent = text;
-  return node;
+const canvas = document.getElementById('game-canvas');
+const uiRoot = document.getElementById('ui-root');
+
+if (!(canvas instanceof HTMLCanvasElement)) {
+  throw new Error('Missing #game-canvas element.');
+}
+if (!(uiRoot instanceof HTMLElement)) {
+  throw new Error('Missing #ui-root element.');
 }
 
-function makeButton(label, command, { primary = false, disabled = false } = {}) {
-  const node = el('button', primary ? 'primary' : '', label);
-  node.type = 'button';
-  node.dataset.command = command;
-  node.disabled = disabled;
-  return node;
+const controller = new GameController(LEVELS);
+const audio = createAudio();
+const renderer = createRenderer(canvas);
+
+// Per-session campaign totals shown on the level select and victory screens.
+const solvedStats = new Map();
+
+let hintVisible = false;
+let lastDirection = 'down';
+let ui = null;
+
+function getCampaignStats() {
+  const entries = [...solvedStats.values()];
+  return {
+    totalTurns: entries.reduce((sum, entry) => sum + entry.turns, 0),
+    totalEchoes: entries.reduce((sum, entry) => sum + entry.echoes, 0),
+    completedLevels: [...solvedStats.keys()],
+  };
 }
 
-function tileKey(x, y) {
-  return `${x},${y}`;
-}
-
-function formatLog(log) {
-  if (log.length === 0) return '—';
-  return log.map((action) => ACTION_GLYPHS[action] ?? '?').join(' ');
-}
-
-function statusText() {
-  const { phase, level } = controller;
-  switch (phase) {
-    case PHASES.TITLE:
-      return 'Start when ready. Every move advances one turn.';
-    case PHASES.PLAYING:
-      return `${level.title} · tick ${controller.tick} · ${
-        controller.echoCount === 1 ? '1 echo' : `${controller.echoCount} echoes`
-      }`;
-    case PHASES.SOLVED:
-      return `${level.title} solved on tick ${controller.tick}.`;
-    case PHASES.COMPLETE:
-      return 'All three timelines aligned — the village is lit.';
-    default:
-      return '';
+function directionFromLog(log, tick) {
+  let direction = 'down';
+  if (!Array.isArray(log)) return direction;
+  const end = Math.min(tick, log.length);
+  for (let index = 0; index < end; index += 1) {
+    const next = ACTION_DIRECTIONS[log[index]];
+    if (next) direction = next;
   }
+  return direction;
 }
 
-function buildIntro() {
-  const intro = el('section', 'intro');
-  intro.append(el('p', 'kicker', 'A turn-based time-loop puzzle'));
-  intro.append(el('h2', '', 'Outsmart the gate. Leave yourself behind.'));
-  intro.append(
-    el(
-      'p',
-      'note',
-      'Each command advances exactly one turn, even when a move is blocked. Rewind with R and your finished attempt becomes an echo that repeats those commands in perfect sync. Hold plates, light the lantern, and open the way to the Christmas tree.',
-    ),
-  );
-  return intro;
+function buildSnapshot() {
+  const snapshot = controllerToPresentationState(controller);
+  const tick = controller.tick;
+  const logs = controller.echoLogs;
+
+  if (snapshot.player) {
+    snapshot.player = { ...snapshot.player, dir: lastDirection };
+  }
+
+  snapshot.echoes = snapshot.echoes.map((echo, index) => ({
+    ...echo,
+    dir: directionFromLog(logs[index], tick),
+  }));
+
+  snapshot.hint = hintVisible ? snapshot.hint : '';
+  snapshot.stats = getCampaignStats();
+  return snapshot;
 }
 
-function buildGrid() {
-  const { level, sim, world, tick } = controller;
-  const grid = el('div', 'game-grid');
-  grid.style.setProperty('--cols', String(level.cols));
-  grid.style.setProperty('--rows', String(level.rows));
-  grid.setAttribute('role', 'img');
-  grid.setAttribute(
-    'aria-label',
-    `${level.title}: player at (${sim.positions[0].x}, ${sim.positions[0].y}), ${controller.echoCount} echoes.`,
-  );
+function sync() {
+  const snapshot = buildSnapshot();
+  renderer.setState(snapshot);
+  ui.updateState(snapshot);
+}
 
-  const actorsByTile = new Map();
-  sim.positions.forEach((position, actorIndex) => {
-    const key = tileKey(position.x, position.y);
-    if (!actorsByTile.has(key)) actorsByTile.set(key, []);
-    actorsByTile.get(key).push(actorIndex);
+function recordSolvedLevel() {
+  solvedStats.set(controller.level.id, {
+    turns: controller.tick,
+    echoes: controller.echoCount,
   });
+}
 
-  for (let y = 0; y < level.rows; y += 1) {
-    for (let x = 0; x < level.cols; x += 1) {
-      const key = tileKey(x, y);
-      const cell = el('div', 'cell');
-
-      if (!level.walkable[y][x]) {
-        cell.classList.add('wall');
-      } else {
-        const gateId = level.gateAt.get(key);
-        const plateId = level.plateAt.get(key);
-        const switchId = level.switchAt.get(key);
-        const isGoal = x === level.goal.x && y === level.goal.y;
-
-        if (gateId !== undefined) {
-          const open = world.gates[gateId] === true;
-          cell.classList.add('gate');
-          if (open) cell.classList.add('open');
-          cell.append(el('span', 'glyph', gateId));
-          cell.title = `Gate ${gateId}: ${open ? 'open' : 'closed'}`;
-        } else if (plateId !== undefined) {
-          const active = world.plates[plateId] === true;
-          cell.classList.add('plate');
-          if (active) cell.classList.add('active');
-          cell.append(el('span', 'glyph', plateId));
-          cell.title = `Plate ${plateId}: ${active ? 'held' : 'free'}`;
-        } else if (switchId !== undefined) {
-          const latched = world.latches[switchId] === true;
-          cell.classList.add('switch');
-          if (latched) cell.classList.add('latched');
-          cell.append(el('span', 'glyph', switchId));
-          cell.title = `Lantern switch ${switchId}: ${latched ? 'lit' : 'unlit'}`;
-        } else if (isGoal) {
-          cell.classList.add('goal');
-          cell.append(el('span', 'glyph', '★'));
-          cell.title = 'Christmas tree';
-        } else {
-          cell.classList.add('floor');
-          cell.append(el('span', 'glyph', '·'));
-        }
-      }
-
-      const actors = actorsByTile.get(key);
-      if (actors) {
-        const actorsEl = el('span', 'actors');
-        for (const actorIndex of actors) {
-          const isPlayer = actorIndex === 0;
-          const badge = el(
-            'span',
-            `badge ${isPlayer ? 'player' : 'echo'}`,
-            isPlayer ? 'P' : String(actorIndex),
-          );
-
-          if (!isPlayer) {
-            const log = controller.echoLogs[actorIndex - 1];
-            const settled = Boolean(log) && log.length <= tick;
-            if (settled) badge.classList.add('settled');
-            badge.title = isPlayer
-              ? 'Player'
-              : `Echo ${actorIndex}${settled ? ' (settled on this tile)' : ''}`;
-          }
-
-          actorsEl.append(badge);
-        }
-        cell.append(actorsEl);
-      }
-
-      grid.append(cell);
+function processEngineEvents(events = []) {
+  for (const event of events) {
+    switch (event.type) {
+      case 'moved':
+        audio.play('step', { isEcho: event.actor > 0 });
+        break;
+      case 'blocked':
+        audio.play('blocked');
+        break;
+      case 'plateOn':
+        audio.play('plateOn');
+        break;
+      case 'plateOff':
+        audio.play('plateOff');
+        break;
+      case 'latched':
+        audio.play('plateOn');
+        break;
+      case 'gateOpened':
+        audio.play('gateOpen');
+        break;
+      case 'gateClosed':
+        audio.play('gateClose');
+        break;
+      default:
+        break;
     }
   }
-
-  return grid;
 }
 
-function buildInfoCard() {
-  const { level } = controller;
-  const card = el('section', 'card');
-  card.append(
-    el(
-      'p',
-      'kicker',
-      `Level ${level.number ?? controller.levelIndex + 1} of ${controller.totalLevels}`,
-    ),
-  );
-  card.append(el('h2', '', level.title));
-  card.append(el('p', 'note', level.objective));
-  card.append(el('p', 'hint', `Hint: ${level.hint}`));
-  return card;
-}
+function performAction(action) {
+  if (controller.phase !== PHASES.PLAYING) return false;
 
-function buildTimelineCard() {
-  const card = el('section', 'card');
-  card.append(el('h2', '', 'Timeline'));
+  const result = controller.handleAction(action);
+  if (!result.accepted) return false;
 
-  const current = el('p', 'log');
-  current.append(
-    el('span', 'label', 'Now: '),
-    document.createTextNode(formatLog(controller.recording)),
-  );
-  card.append(current);
+  if (action === WAIT) {
+    audio.play('wait');
+  }
+  processEngineEvents(result.events);
 
-  const echoes = controller.echoLogs;
-  if (echoes.length === 0) {
-    card.append(
-      el(
-        'p',
-        'note',
-        'No echoes yet. Make a move, then rewind to leave one behind.',
-      ),
-    );
-  } else {
-    echoes.forEach((log, index) => {
-      const actorIndex = index + 1;
-      const position = controller.sim.positions[actorIndex];
-      const settled = log.length <= controller.tick;
-      const line = el('p', 'log');
-      line.append(
-        el(
-          'span',
-          'label',
-          `Echo ${index + 1} · ${settled ? 'settled' : 'replaying'} at (${position.x},${position.y}): `,
-        ),
-        document.createTextNode(formatLog(log)),
-      );
-      card.append(line);
+  const direction = ACTION_DIRECTIONS[action];
+  if (direction) lastDirection = direction;
+
+  if (result.solved) {
+    recordSolvedLevel();
+  }
+
+  sync();
+
+  if (result.solved) {
+    audio.play('levelComplete');
+    renderer.triggerEvent('levelComplete', {
+      treeTier: Math.min(3, controller.levelIndex + 1),
     });
   }
 
-  return card;
+  return true;
 }
 
-function buildControlsCard() {
-  const card = el('section', 'card');
-  const actions = el('div', 'actions');
+function rewindTimeline() {
+  const result = controller.resetTimeline();
+  if (!result.accepted) return false;
 
-  switch (controller.phase) {
-    case PHASES.TITLE:
-      card.append(el('h2', '', 'Begin'));
-      card.append(
-        el(
-          'p',
-          'note',
-          'Three hand-built levels. No timer. Rewind as often as you need.',
-        ),
-      );
-      actions.append(makeButton('Start — Enter', 'start', { primary: true }));
-      break;
-
-    case PHASES.PLAYING:
-      card.append(el('h2', '', 'Controls'));
-      actions.append(
-        makeButton('↶ Rewind — R', 'rewind', {
-          disabled: controller.recording.length === 0,
-        }),
-      );
-      actions.append(makeButton('• Wait — Space', 'wait'));
-      card.append(actions);
-      card.append(
-        el(
-          'p',
-          'note',
-          controller.recording.length === 0
-            ? 'Make a move before rewinding.'
-            : 'Rewinding saves this timeline as a new echo.',
-        ),
-      );
-      return card;
-
-    case PHASES.SOLVED: {
-      const isFinal = controller.levelIndex === controller.totalLevels - 1;
-      card.append(el('h2', '', 'Timeline aligned'));
-      card.append(
-        el(
-          'p',
-          'note',
-          isFinal
-            ? 'The final tree is lit. Finish the game to see the ending.'
-            : 'The tree is lit. Your echoes can rest.',
-        ),
-      );
-      actions.append(
-        makeButton(isFinal ? 'Finish — Enter' : 'Next level — Enter', 'next', {
-          primary: true,
-        }),
-      );
-      break;
-    }
-
-    case PHASES.COMPLETE:
-      card.append(el('h2', '', 'All echoes aligned'));
-      card.append(
-        el(
-          'p',
-          'note',
-          'Every level is complete. Ready to begin again from the first timeline?',
-        ),
-      );
-      actions.append(
-        makeButton('Play again — Enter', 'start', { primary: true }),
-      );
-      break;
-
-    default:
-      break;
-  }
-
-  card.append(actions);
-  return card;
+  audio.play('rewind');
+  lastDirection = 'down';
+  sync();
+  return true;
 }
 
-function render() {
-  statusEl.textContent = statusText();
+function toggleHint() {
+  if (controller.phase !== PHASES.PLAYING) return;
+  hintVisible = !hintVisible;
+  sync();
+}
 
-  if (controller.phase === PHASES.TITLE) {
-    stageEl.replaceChildren(buildIntro());
-  } else {
-    stageEl.replaceChildren(buildGrid());
+function handlePause(shouldPause) {
+  const result = controller.setPaused(shouldPause);
+  if (!result.accepted) return;
+
+  if (shouldPause) {
+    ui.stopTutorial();
+  }
+  sync();
+}
+
+function playFromStart() {
+  ui.stopTutorial();
+  hintVisible = false;
+  lastDirection = 'down';
+
+  if (controller.phase === PHASES.TITLE || controller.phase === PHASES.COMPLETE) {
+    solvedStats.clear();
   }
 
-  panelsEl.replaceChildren(
-    buildInfoCard(),
-    buildTimelineCard(),
-    buildControlsCard(),
+  controller.startGame();
+  sync();
+}
+
+function selectLevelFromUI(levelIndex) {
+  try {
+    controller.selectLevel(levelIndex);
+  } catch (error) {
+    console.error(error);
+    return;
+  }
+
+  ui.stopTutorial();
+  hintVisible = false;
+  lastDirection = 'down';
+  sync();
+}
+
+function nextLevelFromUI() {
+  const result = controller.nextLevel();
+  if (!result.accepted) return;
+
+  ui.stopTutorial();
+  hintVisible = false;
+  lastDirection = 'down';
+  sync();
+
+  if (result.complete) {
+    audio.play('victory');
+  }
+}
+
+function restartRoomFromUI() {
+  const result = controller.restartRoom();
+  if (!result.accepted) return;
+
+  ui.stopTutorial();
+  hintVisible = false;
+  lastDirection = 'down';
+  audio.play('restart');
+  sync();
+}
+
+function returnToTitleFromUI() {
+  controller.returnToTitle();
+  ui.stopTutorial();
+  hintVisible = false;
+  lastDirection = 'down';
+  sync();
+}
+
+function setMuted(muted) {
+  audio.setMuted(muted);
+  ui.setMuted(muted);
+}
+
+ui = createGameUI(uiRoot, {
+  levels: UI_LEVELS,
+  muted: audio.isMuted(),
+  onPlay: playFromStart,
+  onSelectLevel: selectLevelFromUI,
+  onRestartRoom: restartRoomFromUI,
+  onRewind: rewindTimeline,
+  onPauseToggle: handlePause,
+  onHint: toggleHint,
+  onNextLevel: nextLevelFromUI,
+  onMuteToggle: setMuted,
+  onMoveInput: (direction) => {
+    const action = UI_DIRECTIONS[direction];
+    if (action) performAction(action);
+  },
+  onReturnToTitle: returnToTitleFromUI,
+  onUiSound: (eventName) => audio.play(eventName),
+});
+
+function isTutorialOpen() {
+  return Boolean(
+    uiRoot.querySelector('.eoc-tut-card, .eoc-tut-scrim') ||
+      document.querySelector('.driver-overlay, .driver-popover'),
   );
 }
 
-function runCommand(command) {
-  switch (command) {
-    case 'start':
-      controller.startGame();
-      break;
-    case 'rewind':
-      controller.resetTimeline();
-      break;
-    case 'wait':
-      controller.handleAction(WAIT);
-      break;
-    case 'next':
-      controller.nextLevel();
-      break;
-    default:
-      return;
-  }
-  render();
+function hasModalOpen() {
+  return Boolean(
+    uiRoot.querySelector('#eoc-levels-heading, #eoc-rules-heading'),
+  );
 }
 
-function runAction(action) {
-  if (controller.phase !== PHASES.PLAYING) return;
-  controller.handleAction(action);
-  render();
+function isButtonFocused() {
+  return (
+    document.activeElement instanceof Element &&
+    Boolean(document.activeElement.closest('button'))
+  );
 }
 
-document.addEventListener('click', (event) => {
-  const target =
-    event.target instanceof Element
-      ? event.target.closest('button[data-command]')
-      : null;
-  if (!target || target.disabled) return;
-  runCommand(target.dataset.command);
-});
-
-window.addEventListener('keydown', (event) => {
+function onKeyDown(event) {
   if (
     event.defaultPrevented ||
     event.repeat ||
     event.ctrlKey ||
     event.metaKey ||
-    event.altKey
+    event.altKey ||
+    event.isComposing
   ) {
     return;
   }
 
   const { key } = event;
+  if (typeof key !== 'string' || key.length === 0) return;
+
+  if (isTutorialOpen()) return;
+
+  const lower = key.toLowerCase();
+
+  // Mute is available on every screen.
+  if (lower === 'm') {
+    event.preventDefault();
+    const muted = audio.toggleMute();
+    ui.setMuted(muted);
+    return;
+  }
+
+  // Let the presentation layer close its own modals.
+  if (hasModalOpen()) return;
 
   switch (controller.phase) {
     case PHASES.TITLE:
-      if (key === 'Enter' || key === ' ') {
+      if (key === 'Enter' && !isButtonFocused()) {
         event.preventDefault();
-        runCommand('start');
-      }
-      return;
-
-    case PHASES.SOLVED:
-      if (key === 'Enter') {
-        event.preventDefault();
-        runCommand('next');
-      }
-      return;
-
-    case PHASES.COMPLETE:
-      if (key === 'Enter') {
-        event.preventDefault();
-        runCommand('start');
+        playFromStart();
       }
       return;
 
     case PHASES.PLAYING: {
-      if (key.toLowerCase() === 'r') {
+      if (key === 'Escape') {
         event.preventDefault();
-        runCommand('rewind');
+        handlePause(true);
+        return;
+      }
+      if (lower === 'h') {
+        event.preventDefault();
+        toggleHint();
+        return;
+      }
+      if (lower === 'r') {
+        event.preventDefault();
+        rewindTimeline();
+        return;
+      }
+      if (key === 'Backspace') {
+        event.preventDefault();
+        restartRoomFromUI();
         return;
       }
 
       const action = KEY_ACTIONS.get(key);
       if (action) {
         event.preventDefault();
-        runAction(action);
+        performAction(action);
       }
       return;
     }
 
+    case PHASES.PAUSED:
+      if (key === 'Escape') {
+        event.preventDefault();
+        handlePause(false);
+      }
+      return;
+
+    case PHASES.SOLVED:
+      if (key === 'Enter' && !isButtonFocused()) {
+        event.preventDefault();
+        nextLevelFromUI();
+      }
+      return;
+
+    case PHASES.COMPLETE:
+      if (key === 'Enter' && !isButtonFocused()) {
+        event.preventDefault();
+        playFromStart();
+      }
+      return;
+
     default:
       return;
   }
+}
+
+// Capture phase ensures gameplay keys are handled before the UI's visual
+// keycap feedback and its modal/tutorial Escape handling.
+window.addEventListener('keydown', onKeyDown, true);
+
+window.addEventListener('beforeunload', () => {
+  renderer.destroy();
+  ui.destroy();
+  audio.destroy();
 });
 
-render();
+sync();
+audio.startAmbient();

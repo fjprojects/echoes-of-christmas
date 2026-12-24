@@ -10,6 +10,7 @@ import {
 export const PHASES = Object.freeze({
   TITLE: 'title',
   PLAYING: 'playing',
+  PAUSED: 'paused',
   SOLVED: 'solved',
   COMPLETE: 'complete',
 });
@@ -88,6 +89,96 @@ export class GameController {
       accepted: true,
       events: [{ type: 'levelStarted', levelIndex: 0, levelId: this.level.id }],
     };
+  }
+
+  /** Pauses an active attempt without changing its simulation state. */
+  pause() {
+    if (this.#phase !== PHASES.PLAYING) {
+      return { accepted: false, reason: 'not-playing', events: [] };
+    }
+    this.#phase = PHASES.PAUSED;
+    return { accepted: true, events: [{ type: 'paused' }] };
+  }
+
+  /** Resumes a paused attempt from the exact tick where it stopped. */
+  resume() {
+    if (this.#phase !== PHASES.PAUSED) {
+      return { accepted: false, reason: 'not-paused', events: [] };
+    }
+    this.#phase = PHASES.PLAYING;
+    return { accepted: true, events: [{ type: 'resumed' }] };
+  }
+
+  /** Convenience bridge for UI callbacks that pass the desired pause state. */
+  setPaused(paused) {
+    return paused ? this.pause() : this.resume();
+  }
+
+  /**
+   * Clears all echoes and timeline progress for the current level and starts
+   * a fresh attempt. Useful from pause, gameplay, or the level-complete screen.
+   */
+  restartRoom() {
+    if (
+      this.#phase !== PHASES.PLAYING &&
+      this.#phase !== PHASES.PAUSED &&
+      this.#phase !== PHASES.SOLVED
+    ) {
+      return { accepted: false, reason: 'not-in-level', events: [] };
+    }
+
+    this.#echoLogs = [];
+    this.#recording = [];
+    this.#sim = createAttempt(this.level, 0);
+    this.#phase = PHASES.PLAYING;
+
+    return {
+      accepted: true,
+      events: [
+        {
+          type: 'roomRestarted',
+          levelIndex: this.#levelIndex,
+          levelId: this.level.id,
+        },
+      ],
+    };
+  }
+
+  /** Starts any level directly from a fresh timeline. */
+  selectLevel(levelIndex) {
+    if (!Number.isInteger(levelIndex)) {
+      throw new TypeError('Level index must be an integer.');
+    }
+    if (levelIndex < 0 || levelIndex >= this.#levels.length) {
+      throw new RangeError(`Level index out of range: ${levelIndex}.`);
+    }
+
+    this.#levelIndex = levelIndex;
+    this.#echoLogs = [];
+    this.#recording = [];
+    this.#sim = createAttempt(this.level, 0);
+    this.#phase = PHASES.PLAYING;
+
+    return {
+      accepted: true,
+      events: [
+        {
+          type: 'levelStarted',
+          levelIndex,
+          levelId: this.level.id,
+        },
+      ],
+    };
+  }
+
+  /** Returns to the title screen and clears the active campaign state. */
+  returnToTitle() {
+    this.#levelIndex = 0;
+    this.#echoLogs = [];
+    this.#recording = [];
+    this.#sim = createAttempt(this.level, 0);
+    this.#phase = PHASES.TITLE;
+    return { accepted: true, events: [{ type: 'returnedToTitle' }] };
   }
 
   /**

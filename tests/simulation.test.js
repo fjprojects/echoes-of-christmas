@@ -780,6 +780,101 @@ test('campaign flow: completion, replay, reset guards, and defensive getters', (
   assert.ok(Object.isFrozen(controller.world));
 });
 
+test('pause, resume, restart room, level select, and return to title keep state coherent', () => {
+  const controller = new GameController(LEVELS);
+  controller.startGame();
+
+  playAll(controller, [RIGHT, RIGHT]);
+  rewind(controller);
+  playAll(controller, [RIGHT]);
+
+  const frozen = JSON.stringify({
+    sim: controller.sim,
+    world: controller.world,
+    recording: controller.recording,
+    echoLogs: controller.echoLogs,
+    tick: controller.tick,
+  });
+
+  const paused = controller.pause();
+  assert.equal(paused.accepted, true);
+  assert.equal(controller.phase, PHASES.PAUSED);
+  assert.equal(controller.handleAction(RIGHT).accepted, false);
+  assert.equal(controller.resetTimeline().accepted, false);
+  assert.equal(controller.nextLevel().accepted, false);
+  assert.equal(controller.pause().accepted, false);
+  assert.equal(
+    JSON.stringify({
+      sim: controller.sim,
+      world: controller.world,
+      recording: controller.recording,
+      echoLogs: controller.echoLogs,
+      tick: controller.tick,
+    }),
+    frozen,
+    'pausing or submitting inputs while paused must not change simulation state',
+  );
+
+  const resumed = controller.setPaused(false);
+  assert.equal(resumed.accepted, true);
+  assert.equal(controller.phase, PHASES.PLAYING);
+  assert.equal(controller.resume().accepted, false);
+
+  const moved = controller.handleAction(RIGHT);
+  assert.equal(moved.accepted, true);
+  assert.equal(controller.tick, 2);
+
+  assert.equal(controller.pause().accepted, true);
+  const restarted = controller.restartRoom();
+  assert.equal(restarted.accepted, true);
+  assert.equal(controller.phase, PHASES.PLAYING);
+  assert.equal(controller.levelIndex, 0);
+  assert.equal(controller.tick, 0);
+  assert.equal(controller.echoCount, 0);
+  assert.deepEqual(controller.recording, []);
+  assert.deepEqual(controller.sim.positions, [{ x: 1, y: 1 }]);
+
+  const selected = controller.selectLevel(2);
+  assert.equal(selected.accepted, true);
+  assert.deepEqual(selected.events[0], {
+    type: 'levelStarted',
+    levelIndex: 2,
+    levelId: 'lantern-grove',
+  });
+  assert.equal(controller.level.id, 'lantern-grove');
+  assert.equal(controller.phase, PHASES.PLAYING);
+  assert.equal(controller.tick, 0);
+  assert.equal(controller.echoCount, 0);
+  assert.equal(controller.resetTimeline().reason, 'empty-recording');
+  assert.throws(() => controller.selectLevel(3), /out of range/);
+  assert.throws(() => controller.selectLevel(1.5), /integer/);
+
+  playAll(controller, [UP, UP]);
+  rewind(controller);
+  playAll(controller, L3_TO_B);
+  rewind(controller);
+  playAll(controller, L3_TO_C);
+  rewind(controller);
+  playAll(controller, L3_SOLVE);
+  assert.equal(controller.phase, PHASES.SOLVED);
+
+  const replay = controller.restartRoom();
+  assert.equal(replay.accepted, true);
+  assert.equal(controller.phase, PHASES.PLAYING);
+  assert.equal(controller.level.id, 'lantern-grove');
+  assert.equal(controller.tick, 0);
+  assert.equal(controller.echoCount, 0);
+
+  playAll(controller, [UP]);
+  const title = controller.returnToTitle();
+  assert.equal(title.accepted, true);
+  assert.equal(controller.phase, PHASES.TITLE);
+  assert.equal(controller.levelIndex, 0);
+  assert.equal(controller.tick, 0);
+  assert.equal(controller.echoCount, 0);
+  assert.equal(controller.restartRoom().accepted, false);
+});
+
 test('identical command scripts produce identical state histories', () => {
   const RESET = 'RESET';
   const script = [
