@@ -154,6 +154,11 @@ function processEngineEvents(events = []) {
       case 'gateClosed':
         audio.play('gateClose');
         break;
+      case 'bellRung':
+        // Echoes pass actor > 0 so they use the echo bell sound.
+        audio.play('bell', { note: event.note, actor: event.actor });
+        // The melodyComplete cue is played once from the synced state in audio.syncState().
+        break;
       default:
         break;
     }
