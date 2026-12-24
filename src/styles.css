@@ -1248,3 +1248,26 @@ kbd {
     font-size: 0.78rem;
   }
 }
+
+/* ---------- Music & Sound Effects Toggle Row ---------- */
+.eoc-audio-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
+.eoc-audio-pill {
+  font-size: 0.78rem;
+  padding: 6px 14px;
+}
+
+.eoc-audio-pill.is-on {
+  border-color: rgba(246, 201, 99, 0.44);
+  color: var(--eoc-gold-bright);
+}
+
+.eoc-audio-pill.is-off {
+  opacity: 0.72;
+  color: var(--eoc-text-dim);
+}

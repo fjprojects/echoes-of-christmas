@@ -8,6 +8,7 @@
  * Includes built-in animation & spotlight tutorial fallbacks when absent.
  */
 
+import { getActiveAudio } from './audio.js';
 import {
   BUILD_ID,
   PROTOTYPE_ID,
@@ -173,6 +174,8 @@ export function createGameUI(root, options = {}) {
     onHint: options.onHint || (() => {}),
     onNextLevel: options.onNextLevel || (() => {}),
     onMuteToggle: options.onMuteToggle || (() => {}),
+    onMusicToggle: options.onMusicToggle || (() => {}),
+    onSfxToggle: options.onSfxToggle || (() => {}),
     onMoveInput: options.onMoveInput || (() => {}),
     onReturnToTitle: options.onReturnToTitle || (() => {}),
     onTutorialComplete: options.onTutorialComplete || (() => {}),
@@ -197,6 +200,8 @@ export function createGameUI(root, options = {}) {
   };
   let modalView = null; // null | 'levelSelect' | 'instructions'
   let muted = !!options.muted;
+  let musicMuted = Boolean(options.musicMuted ?? getActiveAudio()?.isMusicMuted?.() ?? false);
+  let sfxMuted = Boolean(options.sfxMuted ?? getActiveAudio()?.isSfxMuted?.() ?? false);
   let activeTutorialCleanup = null;
   let autoAnimateControllers = [];
   const keyHighlightTimers = new Map();
@@ -515,6 +520,21 @@ export function createGameUI(root, options = {}) {
     `;
   }
 
+  function buildAudioToggleRow() {
+    const musicOn = !muted && !musicMuted;
+    const sfxOn = !muted && !sfxMuted;
+    return `
+      <div class="eoc-audio-row" role="group" aria-label="Audio settings">
+        <button type="button" class="eoc-btn eoc-btn-ghost eoc-btn-sm eoc-audio-pill ${musicOn ? 'is-on' : 'is-off'}" data-action="toggle-music" aria-pressed="${musicOn ? 'true' : 'false'}">
+          Music: ${musicOn ? 'On' : 'Off'}
+        </button>
+        <button type="button" class="eoc-btn eoc-btn-ghost eoc-btn-sm eoc-audio-pill ${sfxOn ? 'is-on' : 'is-off'}" data-action="toggle-sfx" aria-pressed="${sfxOn ? 'true' : 'false'}">
+          Sound Effects: ${sfxOn ? 'On' : 'Off'}
+        </button>
+      </div>
+    `;
+  }
+
   function buildTitleOverlay() {
     return `
       <section class="eoc-title-screen" aria-label="Echoes of Christmas title screen">
@@ -536,6 +556,7 @@ export function createGameUI(root, options = {}) {
                 <span>${muted ? 'Muted' : 'Sound On'}</span>
               </button>
             </div>
+            ${buildAudioToggleRow()}
           </div>
 
           <div class="eoc-card-footer-meta">
@@ -649,6 +670,7 @@ export function createGameUI(root, options = {}) {
           </div>
           <div class="eoc-menu-stack">
             <button type="button" class="eoc-btn eoc-btn-primary" data-action="resume">Resume</button>
+            ${buildAudioToggleRow()}
             <button type="button" class="eoc-btn eoc-btn-ghost" data-action="restart">Restart Level</button>
             <button type="button" class="eoc-btn eoc-btn-ghost" data-action="open-levels">Select Level</button>
             <button type="button" class="eoc-btn eoc-btn-ghost" data-action="open-instructions">How to Play</button>
@@ -803,6 +825,9 @@ export function createGameUI(root, options = {}) {
       clearCopyFeedback();
     }
     lastModalView = modalView;
+
+    // Keep the active Web Audio soundtrack synced with screen, echo count & melody progress.
+    getActiveAudio()?.syncState?.(state);
 
     renderHud();
     if (overlayChanged) {
@@ -978,6 +1003,7 @@ export function createGameUI(root, options = {}) {
 
     switch (action) {
       case 'play':
+        getActiveAudio()?.unlock?.();
         modalView = null;
         clearCopyFeedback();
         callbacks.onPlay();
@@ -1011,9 +1037,41 @@ export function createGameUI(root, options = {}) {
       case 'mute':
         muted = !muted;
         updateMuteButton();
-        if (state.screen === 'title') renderOverlay();
+        if (state.screen === 'title' || state.screen === 'paused') renderOverlay();
         callbacks.onMuteToggle(muted);
         break;
+      case 'toggle-music': {
+        musicMuted = !musicMuted;
+        const active = getActiveAudio();
+        if (active) {
+          active.unlock();
+          if (muted && !musicMuted) {
+            muted = false;
+            callbacks.onMuteToggle(false);
+          }
+          active.setMusicMuted(musicMuted);
+        }
+        callbacks.onMusicToggle(musicMuted);
+        updateMuteButton();
+        renderOverlay();
+        break;
+      }
+      case 'toggle-sfx': {
+        sfxMuted = !sfxMuted;
+        const active = getActiveAudio();
+        if (active) {
+          active.unlock();
+          if (muted && !sfxMuted) {
+            muted = false;
+            callbacks.onMuteToggle(false);
+          }
+          active.setSfxMuted(sfxMuted);
+        }
+        callbacks.onSfxToggle(sfxMuted);
+        updateMuteButton();
+        renderOverlay();
+        break;
+      }
       case 'pause':
         callbacks.onPauseToggle(true);
         break;
