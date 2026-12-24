@@ -33,6 +33,7 @@ export function createAudio(options = {}) {
   let ambientStep = 0;
   let destroyed = false;
   const lastBellTimeByNote = new Map();
+  let lastCelebrationAudioAt = -Infinity;
 
   const BELL_FREQUENCIES = Object.freeze({
     C: 523.25, // C5 — warm golden chime
@@ -203,17 +204,39 @@ export function createAudio(options = {}) {
         playCelesta(392.0, 0.07, 0.09, 0.5);
         break;
       case 'levelComplete': {
-        // Warm D major rising music-box bloom
-        const notes = [587.33, 739.99, 880.0, 1174.66, 1479.98];
-        notes.forEach((n, i) => playCelesta(n, i * 0.10, 0.14, 1.15));
+        const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        if (now - lastCelebrationAudioAt < 600) break;
+        lastCelebrationAudioAt = now;
+        // Warm rising Christmas music-box bloom
+        const notes = [523.25, 659.25, 783.99, 1046.5, 1318.51];
+        notes.forEach((n, i) => playCelesta(n, i * 0.10, 0.13, 1.25));
+        break;
+      }
+      case 'choirComplete': {
+        const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        if (now - lastCelebrationAudioAt < 600) break;
+        lastCelebrationAudioAt = now;
+        // Echo Choir C -> G -> E melody swelling into a warm Christmas chord
+        const phrase = [523.25, 783.99, 659.25, 783.99, 1046.5];
+        phrase.forEach((n, i) => {
+          const delay = i * 0.14;
+          playTone(n, { type: 'sine', gain: 0.13, delay, duration: 1.25, attack: 0.01 });
+          playTone(n * 2, { type: 'triangle', gain: 0.036, delay, duration: 0.6, attack: 0.006 });
+        });
+        playCelesta(523.25, 0.72, 0.10, 1.8);
+        playCelesta(659.25, 0.72, 0.09, 1.8);
+        playCelesta(783.99, 0.72, 0.09, 1.8);
         break;
       }
       case 'victory': {
+        const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        if (now - lastCelebrationAudioAt < 600) break;
+        lastCelebrationAudioAt = now;
         // Joyful Christmas celesta chorus
         const chord = [587.33, 739.99, 880.0, 1174.66];
-        chord.forEach((n, i) => playCelesta(n, i * 0.08, 0.15, 1.5));
+        chord.forEach((n, i) => playCelesta(n, i * 0.08, 0.14, 1.6));
         const melody = [1174.66, 1046.5, 987.77, 880.0, 987.77, 1174.66, 1479.98];
-        melody.forEach((n, i) => playCelesta(n, 0.52 + i * 0.18, 0.13, 1.25));
+        melody.forEach((n, i) => playCelesta(n, 0.52 + i * 0.18, 0.12, 1.35));
         break;
       }
       default:

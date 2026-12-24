@@ -19,9 +19,15 @@ export function createEffects() {
   let ripples = [];
   let footprints = [];
   let ribbons = [];
+  let floatingStars = [];
+  let musicNotes = [];
   let chimneys = [];
   let rewindFlash = 0; // 0..1 active reverse-time sweep
   let rewindDuration = 0.36;
+  let goldenSnowTimer = 0;
+  let goldenSnowDuration = 4.5;
+  let screenGlow = 0;
+  let targetScreenGlow = 0;
   let smokeTimer = 0;
   let celebrationTimer = 0;
   let celebrating = false;
@@ -252,6 +258,70 @@ export function createEffects() {
   }
 
   /**
+   * Gentle rising golden 4-point stars drifting upward into the night sky.
+   */
+  function spawnRisingStars(count = 14, centerX = width * 0.5, baseY = height * 0.72, spreadX = width * 0.72) {
+    const safeCount = reducedMotion ? Math.min(5, count) : count;
+    for (let i = 0; i < safeCount; i++) {
+      floatingStars.push({
+        x: centerX + (Math.random() - 0.5) * spreadX,
+        y: baseY + (Math.random() - 0.5) * height * 0.22,
+        vy: -22 - Math.random() * 34,
+        vx: (Math.random() - 0.5) * 12,
+        swayAmp: 8 + Math.random() * 14,
+        swayPhase: Math.random() * Math.PI * 2,
+        r: 4 + Math.random() * 5.5,
+        color: i % 3 === 0 ? '#fff9d6' : '#ffd86b',
+        life: 1,
+        decay: 0.24 + Math.random() * 0.14,
+        delay: i * 0.08,
+      });
+    }
+  }
+
+  /**
+   * Golden music notes ("♪") curving smoothly from bells toward the Great Everlight.
+   */
+  function spawnMusicNotes(fromX, fromY, toX, toY, count = 4, color = '#ffd978') {
+    const safeCount = reducedMotion ? Math.min(2, count) : count;
+    for (let i = 0; i < safeCount; i++) {
+      musicNotes.push({
+        fromX: fromX + (Math.random() - 0.5) * 18,
+        fromY: fromY + (Math.random() - 0.5) * 10,
+        toX: toX + (Math.random() - 0.5) * 34,
+        toY: toY + (Math.random() - 0.5) * 44,
+        ctrlX: (fromX + toX) / 2 + (Math.random() - 0.5) * 110,
+        ctrlY: Math.min(fromY, toY) - 45 - Math.random() * 65,
+        progress: 0,
+        delay: i * 0.20,
+        speed: reducedMotion ? 1.2 : 0.44 + Math.random() * 0.14,
+        color,
+        size: 16 + Math.random() * 6,
+      });
+    }
+  }
+
+  /**
+   * Trigger a cohesive celebration for normal levels, Echo Choir, or Victory.
+   */
+  function triggerGoldenSnow(duration = 4.5) {
+    goldenSnowDuration = Math.max(2, duration);
+    goldenSnowTimer = goldenSnowDuration;
+  }
+
+  function setWarmScreenGlow(value) {
+    targetScreenGlow = Math.max(0, Math.min(1, value));
+  }
+
+  function resetCelebrations() {
+    celebrating = false;
+    goldenSnowTimer = 0;
+    targetScreenGlow = 0;
+    musicNotes = [];
+    floatingStars = [];
+  }
+
+  /**
    * Launch a luminous golden ribbon curving from origin (exit/player) up to the Great Everlight!
    */
   function spawnTreeRibbon(fromX, fromY, toX, toY, color = '#ffd978') {
@@ -305,6 +375,12 @@ export function createEffects() {
     if (rewindFlash > 0) {
       rewindFlash = Math.max(0, rewindFlash - clampedDt / rewindDuration);
     }
+
+    // Golden snowfall & warm ambient screen glow decay
+    if (goldenSnowTimer > 0) {
+      goldenSnowTimer = Math.max(0, goldenSnowTimer - clampedDt);
+    }
+    screenGlow += (targetScreenGlow - screenGlow) * Math.min(1, clampedDt * 2.2);
 
     // Snowfall (briefly drifts upward while rewinding!)
     const windDir = rewindFlash > 0.05 ? -3.4 : 1;
@@ -402,7 +478,7 @@ export function createEffects() {
     if (celebrating && !reducedMotion) {
       celebrationTimer -= clampedDt;
       if (celebrationTimer <= 0) {
-        celebrationTimer = 1.05 + Math.random() * 0.7;
+        celebrationTimer = 1.2 + Math.random() * 0.7;
         const colors = ['#ffd978', '#7ce8ff', '#ff9db0', '#fff5cc'];
         const c = colors[Math.floor(Math.random() * colors.length)];
         spawnFirework(
@@ -410,6 +486,37 @@ export function createEffects() {
           height * (0.12 + Math.random() * 0.34),
           c
         );
+        if (floatingStars.length < 28) {
+          spawnRisingStars(3, width * 0.5, height * 0.76, width * 0.68);
+        }
+      }
+    }
+
+    // Floating rising golden stars
+    for (let i = floatingStars.length - 1; i >= 0; i--) {
+      const st = floatingStars[i];
+      if (st.delay > 0) {
+        st.delay -= clampedDt;
+        continue;
+      }
+      st.y += st.vy * clampedDt;
+      const sway = reducedMotion ? 0 : Math.sin(time * 1.8 + st.swayPhase) * st.swayAmp;
+      st.x += (st.vx + sway * 0.28) * clampedDt;
+      st.life -= st.decay * clampedDt;
+      if (st.life <= 0) floatingStars.splice(i, 1);
+    }
+
+    // Curved floating golden music notes
+    for (let i = musicNotes.length - 1; i >= 0; i--) {
+      const mn = musicNotes[i];
+      if (mn.delay > 0) {
+        mn.delay -= clampedDt;
+        continue;
+      }
+      mn.progress += mn.speed * clampedDt;
+      if (mn.progress >= 1) {
+        spawnPlateBurst(mn.toX, mn.toY, true, mn.color);
+        musicNotes.splice(i, 1);
       }
     }
   }
@@ -481,12 +588,87 @@ export function createEffects() {
       ctx.fill();
     }
 
-    // Falling snow overlay
-    for (const f of snowflakes) {
-      ctx.fillStyle = `rgba(240, 248, 255, ${f.alpha})`;
+    // Floating golden stars drifting upward
+    for (const st of floatingStars) {
+      if (st.delay > 0) continue;
+      const a = Math.max(0, Math.min(1, st.life));
+      const g = ctx.createRadialGradient(st.x, st.y, 0.5, st.x, st.y, st.r * 2.4);
+      g.addColorStop(0, `rgba(255, 250, 215, ${a * 0.78})`);
+      g.addColorStop(0.5, hexToRgba(st.color, a * 0.35));
+      g.addColorStop(1, 'rgba(255, 214, 108, 0)');
+      ctx.fillStyle = g;
       ctx.beginPath();
-      ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
+      ctx.arc(st.x, st.y, st.r * 2.4, 0, Math.PI * 2);
       ctx.fill();
+
+      ctx.save();
+      ctx.translate(st.x, st.y);
+      ctx.fillStyle = hexToRgba(st.color, a);
+      ctx.beginPath();
+      for (let i = 0; i < 8; i++) {
+        const rad = i % 2 === 0 ? st.r : st.r * 0.35;
+        const ang = (Math.PI / 4) * i - Math.PI / 2;
+        if (i === 0) ctx.moveTo(Math.cos(ang) * rad, Math.sin(ang) * rad);
+        else ctx.lineTo(Math.cos(ang) * rad, Math.sin(ang) * rad);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Floating golden music notes curving toward the Great Everlight
+    for (const mn of musicNotes) {
+      if (mn.delay > 0) continue;
+      const t = Math.min(1, mn.progress);
+      const inv = 1 - t;
+      const nx = inv * inv * mn.fromX + 2 * inv * t * mn.ctrlX + t * t * mn.toX;
+      const ny = inv * inv * mn.fromY + 2 * inv * t * mn.ctrlY + t * t * mn.toY;
+      const fade = t < 0.15 ? t / 0.15 : (t > 0.85 ? (1 - t) / 0.15 : 1);
+
+      const ng = ctx.createRadialGradient(nx, ny, 1, nx, ny, mn.size * 1.15);
+      ng.addColorStop(0, `rgba(255, 248, 210, ${fade * 0.65})`);
+      ng.addColorStop(1, 'rgba(255, 210, 96, 0)');
+      ctx.fillStyle = ng;
+      ctx.beginPath();
+      ctx.arc(nx, ny, mn.size * 1.15, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = hexToRgba(mn.color, fade);
+      ctx.font = `700 ${Math.round(mn.size)}px Georgia, serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('♪', nx, ny);
+    }
+
+    // Falling snow overlay (gently turns into warm golden sparkles during celebrations)
+    const goldMix = goldenSnowTimer > 0
+      ? Math.min(1, goldenSnowTimer / Math.min(1.5, goldenSnowDuration))
+      : 0;
+    for (let i = 0; i < snowflakes.length; i++) {
+      const f = snowflakes[i];
+      const useGold = goldMix > 0 && (i % 3 !== 0 || goldMix > 0.65);
+      if (useGold) {
+        const twinkle = reducedMotion ? 1 : 0.72 + 0.28 * Math.sin(f.phase + goldenSnowTimer * 4);
+        ctx.fillStyle = `rgba(255, 224, 128, ${f.alpha * twinkle * (0.45 + goldMix * 0.55)})`;
+      } else {
+        ctx.fillStyle = `rgba(240, 248, 255, ${f.alpha})`;
+      }
+      ctx.beginPath();
+      ctx.arc(f.x, f.y, useGold ? f.r * (1.05 + goldMix * 0.25) : f.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Soft warm golden celebration screen glow
+    if (screenGlow > 0.01) {
+      const sg = ctx.createRadialGradient(
+        width * 0.5, height * 0.45, Math.min(width, height) * 0.12,
+        width * 0.5, height * 0.5, Math.max(width, height) * 0.72
+      );
+      sg.addColorStop(0, `rgba(255, 224, 134, ${screenGlow * (reducedMotion ? 0.10 : 0.18)})`);
+      sg.addColorStop(0.6, `rgba(255, 194, 88, ${screenGlow * (reducedMotion ? 0.05 : 0.10)})`);
+      sg.addColorStop(1, 'rgba(255, 178, 64, 0)');
+      ctx.fillStyle = sg;
+      ctx.fillRect(0, 0, width, height);
     }
 
     // Subtle dreamy frost-cyan vignette pulse during rewind
@@ -517,6 +699,11 @@ export function createEffects() {
     spawnBellRipple,
     spawnMelodyResetWave,
     spawnMelodyCompleteBloom,
+    spawnRisingStars,
+    spawnMusicNotes,
+    triggerGoldenSnow,
+    setWarmScreenGlow,
+    resetCelebrations,
     spawnTreeRibbon,
     spawnFirework,
     setCelebrating,

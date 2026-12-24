@@ -910,8 +910,18 @@ kbd {
 }
 
 /* Level Complete & Victory */
+.eoc-backdrop-celebrate {
+  background: radial-gradient(circle at 50% 42%, rgba(255, 214, 108, 0.14) 0%, rgba(4, 10, 24, 0.50) 100%);
+  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(2px);
+  align-items: flex-end;
+  padding-bottom: 34px;
+}
+
 .eoc-dialog-celebrate {
   text-align: center;
+  border-color: rgba(255, 224, 134, 0.62);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.54), 0 0 42px rgba(255, 206, 98, 0.28);
 }
 
 .eoc-dialog-celebrate .eoc-dialog-footer {
@@ -923,6 +933,7 @@ kbd {
   height: 68px;
   margin: 0 auto 10px;
   filter: drop-shadow(0 0 18px rgba(255, 214, 108, 0.65));
+  animation: eoc-gentle-float 3.4s ease-in-out infinite;
 }
 
 .eoc-celebrate-tree svg {

@@ -671,15 +671,19 @@ export function createGameUI(root, options = {}) {
   function buildLevelCompleteOverlay() {
     const meta = levels[state.levelIndex] || {};
     const hasNext = state.levelIndex + 1 < levels.length;
+    const isChoir = (Array.isArray(state.melody) && state.melody.length > 0) || state.levelId === 'echo-choir';
     const echoes = Array.isArray(state.echoes) ? state.echoes.length : 0;
     const tier = state.treeTier ?? meta.treeTier ?? state.levelIndex + 1;
+    const summaryText = isChoir
+      ? 'The bells rang together and lit the tree.'
+      : (hasNext ? 'The tree lights up a little more.' : 'You finished the last level.');
     return `
-      <div class="eoc-backdrop">
+      <div class="eoc-backdrop eoc-backdrop-celebrate">
         <div class="eoc-dialog eoc-dialog-celebrate" role="dialog" aria-modal="true" aria-labelledby="eoc-complete-heading">
           <div class="eoc-celebrate-tree">${ICONS.treeMini(tier)}</div>
-          <p class="eoc-kicker">Level Complete</p>
+          <p class="eoc-kicker">${isChoir ? 'Melody Complete' : 'Level Complete'}</p>
           <h2 id="eoc-complete-heading">${escapeHtml(state.levelName || meta.name || `Level ${(state.levelIndex ?? 0) + 1}`)}</h2>
-          <p class="eoc-dialog-copy">${hasNext ? 'The tree grows brighter.' : 'You finished the last level.'}</p>
+          <p class="eoc-dialog-copy">${summaryText}</p>
 
           <div class="eoc-stat-row">
             <div class="eoc-stat-box"><span>Turns</span><strong>${state.turn ?? 0}</strong></div>

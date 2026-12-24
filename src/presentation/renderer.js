@@ -25,6 +25,7 @@ import {
   drawTreeTile,
   drawTwinklingStars,
   drawWallTile,
+  drawWindowGlowOverlay,
   getBellStyle,
   getEchoTint,
   getLinkStyle,
@@ -375,6 +376,12 @@ export function createRenderer(canvas, options = {}) {
 
   let victoryGlow = 0;
   let targetVictoryGlow = 0;
+  let villageWindows = [];
+  let windowGlow = 0;
+  let targetWindowGlow = 0;
+  let lightsReveal = 1;
+  let lightsRevealTimer = 0;
+  let lastCelebratedKey = '';
 
   let rafId = null;
   let lastTimestamp = 0;
@@ -464,6 +471,7 @@ export function createRenderer(canvas, options = {}) {
       isTitle: isVista,
     });
     effects.setChimneys(meta.chimneys);
+    villageWindows = Array.isArray(meta.windows) ? meta.windows : [];
   }
 
   function updateSize() {
@@ -526,9 +534,67 @@ export function createRenderer(canvas, options = {}) {
     if (dir) existing.dir = dir;
   }
 
+  function runLevelCelebration(levelIndexOverride) {
+    const idx = levelIndexOverride ?? state.levelIndex ?? 0;
+    const key = `levelComplete:${idx}`;
+    if (lastCelebratedKey === key) return;
+    lastCelebratedKey = key;
+
+    const isChoir = state.bells.length > 0 || state.melody.length > 0;
+    const targetTreeX = treeAnchor.x;
+    const targetTreeY = treeAnchor.y - treeAnchor.height * 0.55;
+
+    targetVictoryGlow = isChoir ? 0.85 : 0.62;
+    targetWindowGlow = isChoir ? 0.92 : 0.78;
+    lightsReveal = reducedMotion ? 1 : 0.05;
+    lightsRevealTimer = reducedMotion ? 0 : (isChoir ? 1.85 : 1.55);
+
+    effects.setWarmScreenGlow(isChoir ? 0.72 : 0.58);
+    effects.triggerGoldenSnow(isChoir ? 5.2 : 4.0);
+    effects.spawnRisingStars(isChoir ? 18 : 12, width * 0.5, height * 0.72, width * 0.68);
+
+    const origin = state.exit ? tileToWorld(state.exit.x, state.exit.y) : { x: width / 2, y: height / 2 };
+    effects.spawnTreeRibbon(origin.x, origin.y, targetTreeX, targetTreeY, '#ffd978');
+
+    if (isChoir && state.bells.length > 0) {
+      const order = ['C', 'G', 'E'];
+      const sorted = [...state.bells].sort(
+        (a, b) => (order.indexOf(a.note) + 10) % 10 - (order.indexOf(b.note) + 10) % 10
+      );
+      sorted.forEach((b, i) => {
+        bellSwing.set(b.id, 1);
+        const bp = tileToWorld(b.x, b.y);
+        effects.spawnBellRipple(bp.x, bp.y, b.style.color);
+        effects.spawnMusicNotes(bp.x, bp.y, targetTreeX, treeAnchor.y - treeAnchor.height * (0.28 + i * 0.24), 3, b.style.color);
+      });
+      const choirGate = state.gates.find((g) => g.requiresMelody);
+      if (choirGate) {
+        const gp = tileToWorld(choirGate.x, choirGate.y);
+        effects.spawnMelodyCompleteBloom(gp.x, gp.y);
+      }
+    }
+  }
+
+  function runVictoryCelebration() {
+    const key = 'victory';
+    if (lastCelebratedKey === key) return;
+    lastCelebratedKey = key;
+
+    targetVictoryGlow = 1;
+    targetWindowGlow = 1;
+    lightsReveal = reducedMotion ? 1 : 0.08;
+    lightsRevealTimer = reducedMotion ? 0 : 2.1;
+
+    effects.setCelebrating(true);
+    effects.setWarmScreenGlow(0.88);
+    effects.triggerGoldenSnow(7.0);
+    effects.spawnRisingStars(26, width * 0.5, height * 0.78, width * 0.80);
+    effects.spawnTreeRibbon(width * 0.22, height * 0.72, treeAnchor.x, treeAnchor.y - treeAnchor.height * 0.94, '#ffd978');
+    effects.spawnTreeRibbon(width * 0.78, height * 0.72, treeAnchor.x, treeAnchor.y - treeAnchor.height * 0.94, '#7ce8ff');
+    effects.spawnMelodyCompleteBloom(treeAnchor.x, treeAnchor.y - treeAnchor.height * 0.52);
+  }
   function setState(rawState) {
     const next = normalizeState(rawState);
-    const prevScreen = state.screen;
     state = next;
 
     const levelKey = `${next.levelIndex}|${next.gridWidth}x${next.gridHeight}`;
@@ -550,20 +616,18 @@ export function createRenderer(canvas, options = {}) {
     computeLayout();
     ensureBackdropCache();
 
-    // Update celebration glow
+    // Trigger each celebration strictly once when entering solved / victory
     if (next.screen === 'victory') {
-      targetVictoryGlow = 1;
-      if (prevScreen !== 'victory') {
-        effects.setCelebrating(true);
-        effects.spawnTreeRibbon(width * 0.22, height * 0.72, treeAnchor.x, treeAnchor.y - treeAnchor.height * 0.94, '#ffd978');
-        effects.spawnTreeRibbon(width * 0.78, height * 0.72, treeAnchor.x, treeAnchor.y - treeAnchor.height * 0.94, '#7ce8ff');
-      }
+      runVictoryCelebration();
     } else if (next.screen === 'levelComplete') {
-      targetVictoryGlow = 0.55;
-      effects.setCelebrating(false);
+      runLevelCelebration(next.levelIndex);
     } else {
+      lastCelebratedKey = '';
       targetVictoryGlow = 0;
-      effects.setCelebrating(false);
+      targetWindowGlow = 0;
+      lightsReveal = 1;
+      lightsRevealTimer = 0;
+      effects.resetCelebrations();
     }
 
     // Auto-detect echo spawn on rewind
@@ -695,20 +759,16 @@ export function createRenderer(canvas, options = {}) {
         break;
       }
       case 'levelComplete': {
-        const origin = state.exit ? tileToWorld(state.exit.x, state.exit.y) : { x: width / 2, y: height / 2 };
-        effects.spawnTreeRibbon(origin.x, origin.y, treeAnchor.x, treeAnchor.y - treeAnchor.height * 0.55, '#ffd978');
-        if (payload.treeTier !== undefined) {
+        if (payload.treeTier !== undefined && payload.treeTier !== state.treeTier) {
           state = { ...state, treeTier: payload.treeTier };
           bgCacheKey = '';
           ensureBackdropCache();
         }
+        runLevelCelebration(state.levelIndex);
         break;
       }
       case 'victory': {
-        targetVictoryGlow = 1;
-        effects.setCelebrating(true);
-        effects.spawnTreeRibbon(width * 0.25, height * 0.72, treeAnchor.x, treeAnchor.y - treeAnchor.height * 0.94, '#ffd978');
-        effects.spawnTreeRibbon(width * 0.75, height * 0.72, treeAnchor.x, treeAnchor.y - treeAnchor.height * 0.94, '#7ce8ff');
+        runVictoryCelebration();
         break;
       }
       default:
@@ -723,6 +783,11 @@ export function createRenderer(canvas, options = {}) {
 
   function updateVisuals(dt) {
     victoryGlow += (targetVictoryGlow - victoryGlow) * Math.min(1, dt * 2.4);
+    windowGlow += (targetWindowGlow - windowGlow) * Math.min(1, dt * 2.0);
+    if (lightsRevealTimer > 0) {
+      lightsReveal = Math.min(1, lightsReveal + dt / lightsRevealTimer);
+      if (lightsReveal >= 1) lightsRevealTimer = 0;
+    }
 
     // Advance actor glide animations
     const stepSpeed = reducedMotion ? 100 : 7.5;
@@ -952,6 +1017,9 @@ export function createRenderer(canvas, options = {}) {
     // 1. Static cached village sky, moon, ridges, cottages
     ctx.drawImage(bgCanvas, 0, 0, width, height);
 
+    // 1b. Live warm glow pulse over cottage windows during celebrations
+    drawWindowGlowOverlay(ctx, villageWindows, windowGlow, elapsed, reducedMotion);
+
     // 2. Animated aurora ribbons & twinkling stars
     drawAurora(ctx, width, height, elapsed, 0.9 + victoryGlow * 0.65, reducedMotion);
     drawTwinklingStars(ctx, stars, elapsed, reducedMotion);
@@ -961,13 +1029,14 @@ export function createRenderer(canvas, options = {}) {
 
     // 4. Upper festive fairy-light garlands framing the village sky
     const isVista = state.screen === 'title' || state.screen === 'victory' || state.gridWidth === 0;
-    if (isVista) {
-      drawGarland(ctx, -10, height * 0.10, width * 0.28, height * 0.04, 8, elapsed, state.treeTier, reducedMotion);
-      drawGarland(ctx, width * 0.72, height * 0.04, width + 10, height * 0.11, 8, elapsed, state.treeTier, reducedMotion);
+    if (isVista || victoryGlow > 0.1) {
+      const garlandBoost = Math.min(3, state.treeTier + (victoryGlow > 0.2 ? 1 : 0));
+      drawGarland(ctx, -10, height * 0.10, width * 0.28, height * 0.04, 8, elapsed, garlandBoost, reducedMotion);
+      drawGarland(ctx, width * 0.72, height * 0.04, width + 10, height * 0.11, 8, elapsed, garlandBoost, reducedMotion);
     }
 
     // 5. Central Great Everlight
-    drawGreatEverlight(ctx, treeAnchor.x, treeAnchor.y, treeAnchor.height, elapsed, state.treeTier, victoryGlow, reducedMotion);
+    drawGreatEverlight(ctx, treeAnchor.x, treeAnchor.y, treeAnchor.height, elapsed, state.treeTier, victoryGlow, reducedMotion, lightsReveal);
 
     // 6. On title screen, place Nell & a friendly Frost Echo admiring the Great Everlight!
     if (state.screen === 'title') {

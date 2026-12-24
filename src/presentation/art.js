@@ -319,6 +319,7 @@ export function drawStaticBackdrop(ctx, width, height, options = {}) {
 
   // 7. Distant charming cottages framing the village square
   const chimneys = [];
+  const windows = [];
   const houseSlots = isTitle
     ? [
         { fx: 0.11, fy: 0.73, s: 1.05, flip: false },
@@ -337,8 +338,11 @@ export function drawStaticBackdrop(ctx, width, height, options = {}) {
     const hx = width * h.fx;
     const hy = height * h.fy;
     const scale = h.s * Math.max(0.7, Math.min(1.3, width / 1280));
-    const chimney = drawCottage(ctx, hx, hy, scale, h.flip);
-    chimneys.push(chimney);
+    const cottageMeta = drawCottage(ctx, hx, hy, scale, h.flip);
+    chimneys.push({ x: cottageMeta.x, y: cottageMeta.y });
+    if (Array.isArray(cottageMeta.windows)) {
+      windows.push(...cottageMeta.windows);
+    }
   }
 
   // 8. Soft snow foreground mounds framing corners
@@ -350,7 +354,7 @@ export function drawStaticBackdrop(ctx, width, height, options = {}) {
   ctx.ellipse(width * 0.96, height * 0.98, width * 0.24, height * 0.15, 0.1, 0, Math.PI * 2);
   ctx.fill();
 
-  return { chimneys };
+  return { chimneys, windows };
 }
 
 function drawHillLayer(ctx, width, height, baseY, amp, fill, rimColor, seed) {
@@ -548,7 +552,35 @@ export function drawCottage(ctx, cx, baseY, scale = 1, flip = false) {
 
   const chx = cx + (flip ? -29.5 : 29.5) * scale;
   const chy = baseY + (-h - roofH + 5) * scale;
-  return { x: chx, y: chy };
+  const worldWindows = windows.map((win) => ({
+    x: cx + (flip ? -(win.x + win.ww / 2) : (win.x + win.ww / 2)) * scale,
+    y: baseY + (win.y + win.wh / 2) * scale,
+    r: Math.max(win.ww, win.wh) * scale * 2.1,
+  }));
+  return { x: chx, y: chy, windows: worldWindows };
+}
+
+/**
+ * Draw animated warm golden halos over cottage windows during celebrations.
+ */
+export function drawWindowGlowOverlay(ctx, windows, intensity = 0, time = 0, reducedMotion = false) {
+  if (!windows?.length || intensity <= 0.01) return;
+  ctx.save();
+  const clamped = Math.min(1, intensity);
+  for (let i = 0; i < windows.length; i++) {
+    const w = windows[i];
+    const pulse = reducedMotion ? 1 : 0.85 + 0.15 * Math.sin(time * 2.6 + i * 1.1);
+    const radius = w.r * (0.95 + clamped * 0.45) * pulse;
+    const g = ctx.createRadialGradient(w.x, w.y, 2, w.x, w.y, radius);
+    g.addColorStop(0, `rgba(255, 240, 180, ${0.42 * clamped * pulse})`);
+    g.addColorStop(0.42, `rgba(255, 194, 88, ${0.22 * clamped * pulse})`);
+    g.addColorStop(1, 'rgba(255, 168, 52, 0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(w.x, w.y, radius, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
 }
 
 /**
@@ -667,18 +699,19 @@ export function drawGarland(ctx, x1, y1, x2, y2, bulbs, time, treeTier = 0, redu
  * `tier` (0..3) progressively lights the bottom, middle, top tiers and star!
  * `victoryGlow` (0..1) boosts radiant bloom for the finale.
  */
-export function drawGreatEverlight(ctx, cx, baseY, height, time, tier = 0, victoryGlow = 0, reducedMotion = false) {
+export function drawGreatEverlight(ctx, cx, baseY, height, time, tier = 0, victoryGlow = 0, reducedMotion = false, lightsReveal = 1) {
   ctx.save();
   const t = reducedMotion ? 0 : time;
   const w = height * 0.68;
   const clampedTier = Math.max(0, Math.min(3, tier));
+  const reveal = Math.max(0, Math.min(1, lightsReveal));
 
   // Ambient aura behind tree proportional to lit tiers
-  const auraStrength = 0.08 + clampedTier * 0.14 + victoryGlow * 0.28;
-  const auraR = height * (0.78 + clampedTier * 0.08 + victoryGlow * 0.18);
+  const auraStrength = 0.08 + clampedTier * 0.14 + victoryGlow * 0.30;
+  const auraR = height * (0.78 + clampedTier * 0.08 + victoryGlow * 0.22);
   const aura = ctx.createRadialGradient(cx, baseY - height * 0.48, height * 0.05, cx, baseY - height * 0.48, auraR);
   aura.addColorStop(0, `rgba(255, 224, 134, ${auraStrength})`);
-  aura.addColorStop(0.45, `rgba(116, 220, 255, ${auraStrength * 0.28})`);
+  aura.addColorStop(0.45, `rgba(116, 220, 255, ${auraStrength * 0.26})`);
   aura.addColorStop(1, 'rgba(0, 0, 0, 0)');
   ctx.fillStyle = aura;
   ctx.beginPath();
@@ -701,6 +734,11 @@ export function drawGreatEverlight(ctx, cx, baseY, height, time, tier = 0, victo
     { index: 2, bottom: baseY - height * 0.34, top: baseY - height * 0.70, halfW: w * 0.38 },
     { index: 3, bottom: baseY - height * 0.58, top: baseY - height * 0.92, halfW: w * 0.26 },
   ];
+
+  // Track total lights across lit tiers so they can turn on one by one smoothly
+  const litTierCounts = tiers.map((seg) => (clampedTier >= seg.index ? 4 + (3 - seg.index) * 2 : 0));
+  const totalLitBulbs = Math.max(1, litTierCounts.reduce((a, b) => a + b, 0));
+  let litBulbCursor = 0;
 
   for (const seg of tiers) {
     const isLit = clampedTier >= seg.index;
@@ -746,18 +784,53 @@ export function drawGreatEverlight(ctx, cx, baseY, height, time, tier = 0, victo
     ctx.quadraticCurveTo(cx, gy2, cx + span, gy1);
     ctx.stroke();
 
+    // Gently swinging Christmas ornaments when tier is lit
+    if (isLit) {
+      const ornamentColors = ['#e05362', '#ffd166', '#72e6ff'];
+      const ornCount = seg.index === 1 ? 3 : 2;
+      for (let oi = 0; oi < ornCount; oi++) {
+        const of = ornCount === 1 ? 0.5 : (oi + 0.5) / ornCount;
+        const ox = cx - span * 0.72 + of * span * 1.44;
+        const oy = seg.top + (seg.bottom - seg.top) * (0.48 + (oi % 2) * 0.14);
+        const swing = reducedMotion ? 0 : Math.sin(t * 2.1 + oi * 1.7 + seg.index) * (0.08 + victoryGlow * 0.12);
+        const orbR = Math.max(2.6, height * 0.022);
+        ctx.save();
+        ctx.translate(ox, oy);
+        ctx.rotate(swing);
+        ctx.strokeStyle = 'rgba(248, 218, 128, 0.75)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(0, orbR * 1.4);
+        ctx.stroke();
+        ctx.fillStyle = ornamentColors[(oi + seg.index) % ornamentColors.length];
+        ctx.beginPath();
+        ctx.arc(0, orbR * 2.1, orbR, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.65)';
+        ctx.beginPath();
+        ctx.arc(-orbR * 0.3, orbR * 1.8, orbR * 0.32, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+
     const lightCount = 4 + (3 - seg.index) * 2;
     for (let i = 0; i < lightCount; i++) {
       const f = lightCount === 1 ? 0.5 : i / (lightCount - 1);
       const inv = 1 - f;
       const lx = inv * inv * (cx - span) + 2 * inv * f * cx + f * f * (cx + span);
       const ly = inv * inv * gy1 + 2 * inv * f * gy2 + f * f * gy1;
-      if (isLit) {
-        const pulse = reducedMotion ? 1 : 0.72 + 0.28 * Math.sin(t * 3.1 + i * 1.6 + seg.index * 2);
+      const bulbThreshold = isLit ? (litBulbCursor / totalLitBulbs) : 2;
+      if (isLit) litBulbCursor++;
+      const bulbVisible = isLit && (reducedMotion || reveal >= bulbThreshold);
+
+      if (bulbVisible) {
+        const pulse = reducedMotion ? 1 : 0.76 + 0.24 * Math.sin(t * 2.8 + i * 1.6 + seg.index * 2);
         const warm = i % 3 === 0 ? '255, 134, 150' : (i % 3 === 1 ? '125, 232, 255' : '255, 224, 130');
-        const lr = height * (0.042 + victoryGlow * 0.018) * pulse;
+        const lr = height * (0.044 + victoryGlow * 0.020) * pulse;
         const lg = ctx.createRadialGradient(lx, ly, 0.5, lx, ly, lr);
-        lg.addColorStop(0, `rgba(255, 250, 225, ${0.95})`);
+        lg.addColorStop(0, `rgba(255, 250, 225, ${0.96})`);
         lg.addColorStop(0.35, `rgba(${warm}, ${0.58 + victoryGlow * 0.25})`);
         lg.addColorStop(1, `rgba(${warm}, 0)`);
         ctx.fillStyle = lg;
