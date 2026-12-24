@@ -16,6 +16,22 @@
 
 const VOICE_MUTE_KEY = 'echoes-of-christmas-santa-voice-muted';
 
+// Shared live pose state so Canvas Santa, UI Santa portrait, and speech stay in sync.
+let sharedSantaPose = { pose: 'idle', until: 0 };
+
+export function setSantaPose(pose = 'idle', durationMs = 0) {
+  const safePose = String(pose || 'idle');
+  const until = durationMs > 0 ? Date.now() + durationMs : 0;
+  sharedSantaPose = { pose: safePose, until };
+}
+
+export function getSantaPose() {
+  if (sharedSantaPose.until > 0 && Date.now() > sharedSantaPose.until) {
+    sharedSantaPose = { pose: 'idle', until: 0 };
+  }
+  return sharedSantaPose.pose;
+}
+
 function loadVoiceMuted() {
   try {
     const sess = typeof window !== 'undefined' ? window.sessionStorage?.getItem(VOICE_MUTE_KEY) : null;

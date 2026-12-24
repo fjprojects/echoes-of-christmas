@@ -9,7 +9,7 @@
  */
 
 import { getActiveAudio } from './audio.js';
-import { createSantaStoryteller } from './santa.js';
+import { createSantaStoryteller, getSantaPose, setSantaPose } from './santa.js';
 import {
   BUILD_ID,
   PROTOTYPE_ID,
@@ -575,11 +575,31 @@ export function createGameUI(root, options = {}) {
     }
   }
 
-  function showSantaLine(context, { autoSpeak = false } = {}) {
+  function applySantaAvatarPose(pose) {
+    const cls = `pose-${pose}`;
+    root.querySelectorAll('.eoc-santa-avatar').forEach((node) => {
+      node.classList.remove(
+        'pose-idle',
+        'pose-worried',
+        'pose-talking',
+        'pose-thinking',
+        'pose-pointing',
+        'pose-happy',
+        'pose-dancing',
+        'pose-victoryDance'
+      );
+      node.classList.add(cls);
+    });
+  }
+
+  function showSantaLine(context, { autoSpeak = false, pose = 'talking', poseDurationMs = 3600 } = {}) {
     santaVisible = true;
+    setSantaPose(pose, poseDurationMs);
+    applySantaAvatarPose(pose);
     santa.requestDialogue(context, (result) => {
       santaText = result.text;
       renderSantaCard();
+      applySantaAvatarPose(getSantaPose());
       if (state.screen === 'title' || state.screen === 'levelComplete' || state.screen === 'victory') {
         const inlineEl = elOverlayHost.querySelector('[data-role="santa-inline-text"]');
         if (inlineEl) inlineEl.textContent = result.text;
@@ -938,7 +958,7 @@ export function createGameUI(root, options = {}) {
 
     if (state.screen === 'title' && !santaHasSpokenTitle) {
       santaHasSpokenTitle = true;
-      showSantaLine({ type: 'title' });
+      showSantaLine({ type: 'title' }, { pose: 'worried', poseDurationMs: 0 });
     } else if (state.screen === 'playing' && (prevScreen !== 'playing' || prevLevel !== state.levelIndex || lastSantaLevelIntro !== state.levelIndex)) {
       if (lastSantaLevelIntro !== state.levelIndex) {
         lastSantaLevelIntro = state.levelIndex;
@@ -952,9 +972,10 @@ export function createGameUI(root, options = {}) {
           turn: nextTurn,
           echoCount: curEchoCount,
           type: 'intro',
-        }, { autoSpeak: true });
+        }, { autoSpeak: true, pose: 'pointing', poseDurationMs: 3800 });
       }
     } else if (state.screen === 'levelComplete' && prevScreen !== 'levelComplete') {
+      const isChoirDone = nextMelody.length > 0 || state.levelId === 'echo-choir';
       showSantaLine({
         levelId: state.levelId,
         levelIndex: state.levelIndex,
@@ -965,9 +986,9 @@ export function createGameUI(root, options = {}) {
         turn: nextTurn,
         echoCount: curEchoCount,
         type: 'victory',
-      }, { autoSpeak: true });
+      }, { autoSpeak: true, pose: 'dancing', poseDurationMs: isChoirDone ? 6000 : 4200 });
     } else if (state.screen === 'victory' && prevScreen !== 'victory') {
-      showSantaLine({ type: 'campaignVictory' }, { autoSpeak: true });
+      showSantaLine({ type: 'campaignVictory' }, { autoSpeak: true, pose: 'victoryDance', poseDurationMs: 0 });
     } else if (state.screen === 'playing') {
       // Gentle progress encouragements once per milestone
       if (nextMelody.length > 0 && nextProg > lastSantaMelodyStage && nextProg < nextMelody.length) {
@@ -983,7 +1004,7 @@ export function createGameUI(root, options = {}) {
           echoCount: curEchoCount,
           type: 'encouragement',
           progressTag: nextProg === 1 ? 'progressMelody1' : 'progressMelody2',
-        });
+        }, { pose: 'happy', poseDurationMs: 2600 });
       } else if (anyLanternLit && !lastSantaLantern) {
         lastSantaLantern = true;
         showSantaLine({
@@ -995,7 +1016,7 @@ export function createGameUI(root, options = {}) {
           echoCount: curEchoCount,
           type: 'encouragement',
           progressTag: 'progressLantern',
-        });
+        }, { pose: 'happy', poseDurationMs: 2800 });
       } else if (anyGateOpen && !lastSantaGateOpen) {
         lastSantaGateOpen = true;
         showSantaLine({
@@ -1007,7 +1028,7 @@ export function createGameUI(root, options = {}) {
           echoCount: curEchoCount,
           type: 'encouragement',
           progressTag: 'progressGate',
-        });
+        }, { pose: 'happy', poseDurationMs: 2800 });
       } else if (curEchoCount > lastSantaEchoMilestone && lastSantaEchoMilestone === 0) {
         lastSantaEchoMilestone = curEchoCount;
         showSantaLine({
@@ -1021,7 +1042,7 @@ export function createGameUI(root, options = {}) {
           echoCount: curEchoCount,
           type: 'encouragement',
           progressTag: 'progressEcho',
-        });
+        }, { pose: 'happy', poseDurationMs: 2800 });
       }
     }
 
@@ -1209,6 +1230,8 @@ export function createGameUI(root, options = {}) {
     switch (action) {
       case 'play':
         getActiveAudio()?.unlock?.();
+        setSantaPose('happy', 1800);
+        applySantaAvatarPose('happy');
         modalView = null;
         clearCopyFeedback();
         callbacks.onPlay();
@@ -1305,7 +1328,7 @@ export function createGameUI(root, options = {}) {
           turn: state.turn,
           echoCount: Array.isArray(state.echoes) ? state.echoes.length : 0,
           type: 'hint',
-        }, { autoSpeak: true });
+        }, { autoSpeak: true, pose: 'thinking', poseDurationMs: 4200 });
         callbacks.onHint();
         break;
       case 'santa-voice': {

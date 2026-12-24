@@ -20,6 +20,7 @@ import {
   drawNell,
   drawPressurePlate,
   drawRoundedRect,
+  drawSanta,
   drawStarSocket,
   drawStaticBackdrop,
   drawTreeTile,
@@ -32,6 +33,7 @@ import {
   seededRandom,
 } from './art.js';
 import { createEffects } from './effects.js';
+import { getSantaPose } from './santa.js';
 
 const PHASE_TO_SCREEN = Object.freeze({
   title: 'title',
@@ -1054,6 +1056,13 @@ export function createRenderer(canvas, options = {}) {
         time: elapsed,
         reducedMotion,
       });
+      // Santa stands warmly beside the village tree, worried during the dark opening story
+      drawSanta(ctx, treeAnchor.x + treeAnchor.height * 0.72, baseY - 2, charSize * 1.08, {
+        pose: getSantaPose() === 'idle' ? 'worried' : getSantaPose(),
+        facing: 'left',
+        time: elapsed,
+        reducedMotion,
+      });
     } else if (state.screen === 'victory') {
       // Choir gathered peacefully around the fully lit Great Everlight
       const charSize = Math.max(44, Math.min(68, width * 0.052));
@@ -1084,9 +1093,33 @@ export function createRenderer(canvas, options = {}) {
         time: elapsed,
         reducedMotion,
       });
+      // Joyful Santa Victory Dance!
+      drawSanta(ctx, treeAnchor.x - treeAnchor.height * 0.88, baseY - 2, charSize * 1.12, {
+        pose: 'victoryDance',
+        facing: 'right',
+        time: elapsed,
+        reducedMotion,
+      });
     } else {
       // 7. Gameplay puzzle board
       drawBoard(ctx);
+
+      // Draw living Santa on the right side of the board when there is comfortable desktop space
+      const rightSpace = width - (layout.offsetX + layout.boardW);
+      if (rightSpace > 125) {
+        const santaSize = Math.max(58, Math.min(82, rightSpace * 0.56));
+        const santaX = layout.offsetX + layout.boardW + rightSpace * 0.52;
+        const santaY = layout.offsetY + layout.boardH * 0.54;
+        const activePose = state.screen === 'levelComplete'
+          ? (getSantaPose() === 'idle' ? 'dancing' : getSantaPose())
+          : getSantaPose();
+        drawSanta(ctx, santaX, santaY, santaSize, {
+          pose: activePose,
+          facing: 'left',
+          time: elapsed,
+          reducedMotion,
+        });
+      }
     }
 
     // 8. Foreground particles, ribbons, falling snow, rewind shimmer

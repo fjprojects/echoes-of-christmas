@@ -1317,6 +1317,61 @@ kbd {
   display: block;
 }
 
+.eoc-santa-avatar.pose-idle {
+  animation: eoc-santa-breathe 3.2s ease-in-out infinite;
+}
+
+.eoc-santa-avatar.pose-worried {
+  animation: eoc-santa-worry 2.6s ease-in-out infinite;
+}
+
+.eoc-santa-avatar.pose-talking,
+.eoc-santa-avatar.pose-pointing {
+  animation: eoc-santa-talk 0.45s ease-in-out infinite;
+}
+
+.eoc-santa-avatar.pose-thinking {
+  transform: rotate(-6deg);
+  transition: transform 220ms ease;
+}
+
+.eoc-santa-avatar.pose-happy {
+  animation: eoc-santa-hop 0.52s ease-in-out infinite;
+}
+
+.eoc-santa-avatar.pose-dancing,
+.eoc-santa-avatar.pose-victoryDance {
+  animation: eoc-santa-dance 0.81s ease-in-out infinite;
+}
+
+@keyframes eoc-santa-breathe {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-2px); }
+}
+
+@keyframes eoc-santa-worry {
+  0%, 100% { transform: rotate(0deg); }
+  35% { transform: rotate(-3deg); }
+  70% { transform: rotate(3deg); }
+}
+
+@keyframes eoc-santa-talk {
+  0%, 100% { transform: scale(1) translateY(0); }
+  50% { transform: scale(1.04) translateY(-1.5px); }
+}
+
+@keyframes eoc-santa-hop {
+  0%, 100% { transform: translateY(0) scale(1); }
+  50% { transform: translateY(-5px) scale(1.06); }
+}
+
+@keyframes eoc-santa-dance {
+  0%, 100% { transform: translateY(0) rotate(-6deg); }
+  25% { transform: translateY(-5px) rotate(0deg); }
+  50% { transform: translateY(0) rotate(6deg); }
+  75% { transform: translateY(-5px) rotate(0deg); }
+}
+
 .eoc-santa-body {
   flex: 1;
   min-width: 0;

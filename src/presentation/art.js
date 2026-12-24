@@ -1827,3 +1827,300 @@ export function drawMusicalBell(ctx, cx, cy, size, state = {}) {
 
   ctx.restore();
 }
+
+/**
+ * Draw animated Santa Claus in the matching layered paper-cut winter style.
+ * Supports poses:
+ *   'idle' | 'worried' | 'talking' | 'thinking' | 'pointing' |
+ *   'happy' | 'dancing' | 'victoryDance'
+ */
+export function drawSanta(ctx, x, y, size, state = {}) {
+  const {
+    pose = 'idle',
+    time = 0,
+    facing = 'left',
+    reducedMotion = false,
+  } = state;
+
+  const t = reducedMotion ? 0 : time;
+  // Beat phase synced with ~74 BPM soundtrack (STEP_MS = 405ms → ~2.47 beats/sec)
+  const beat = t * Math.PI * (1 / 0.405);
+  const flipX = facing === 'left' ? -1 : 1;
+
+  // Pose-driven motion values
+  let hop = 0;
+  let bodyTilt = 0;
+  let breath = Math.sin(t * 2.2) * 0.025;
+  let leftFootY = 0;
+  let rightFootY = 0;
+  let leftArmAngle = 0.25;
+  let rightArmAngle = -0.25;
+  let mouthOpen = 0;
+  let browTilt = 0;
+  let smile = 1;
+  let showSparkleAura = false;
+
+  const blink = !reducedMotion && Math.sin(t * 0.9) > 0.985;
+
+  switch (pose) {
+    case 'worried':
+      smile = -0.4;
+      browTilt = -0.35;
+      leftArmAngle = 0.8 + Math.sin(t * 2.6) * 0.08;
+      rightArmAngle = -0.8 - Math.sin(t * 2.6) * 0.08;
+      bodyTilt = Math.sin(t * 1.6) * 0.025;
+      break;
+    case 'talking':
+      mouthOpen = reducedMotion ? 0.35 : 0.2 + Math.abs(Math.sin(t * 11)) * 0.7;
+      leftArmAngle = 0.55 + Math.sin(t * 6.5) * 0.26;
+      rightArmAngle = -0.55 + Math.cos(t * 5.8) * 0.24;
+      bodyTilt = Math.sin(t * 3.1) * 0.03;
+      break;
+    case 'thinking':
+      smile = 0.35;
+      browTilt = 0.18;
+      bodyTilt = -0.06;
+      leftArmAngle = 0.28;
+      rightArmAngle = -2.05 + Math.sin(t * 2.4) * 0.06; // hand touches beard!
+      break;
+    case 'pointing':
+      smile = 0.95;
+      bodyTilt = 0.04;
+      leftArmAngle = 0.28;
+      rightArmAngle = -1.48 + Math.sin(t * 3.8) * 0.08; // points toward puzzle!
+      mouthOpen = reducedMotion ? 0 : Math.abs(Math.sin(t * 9)) * 0.35;
+      break;
+    case 'happy':
+      smile = 1.15;
+      hop = reducedMotion ? 0 : Math.abs(Math.sin(beat * 1.1)) * size * 0.08;
+      leftArmAngle = 1.0 + Math.sin(beat * 2.2) * 0.32;
+      rightArmAngle = -1.0 - Math.sin(beat * 2.2) * 0.32;
+      bodyTilt = Math.sin(beat * 1.1) * 0.045;
+      break;
+    case 'dancing':
+      smile = 1.15;
+      hop = reducedMotion ? 0 : Math.abs(Math.sin(beat)) * size * 0.08;
+      bodyTilt = Math.sin(beat) * 0.10;
+      leftFootY = reducedMotion ? 0 : Math.max(0, Math.sin(beat)) * -size * 0.075;
+      rightFootY = reducedMotion ? 0 : Math.max(0, -Math.sin(beat)) * -size * 0.075;
+      leftArmAngle = 1.45 + Math.sin(beat) * 0.85;
+      rightArmAngle = -1.45 + Math.sin(beat) * 0.85;
+      break;
+    case 'victoryDance':
+      smile = 1.25;
+      showSparkleAura = true;
+      hop = reducedMotion ? 0 : Math.abs(Math.sin(beat * 1.15)) * size * 0.13;
+      bodyTilt = Math.sin(beat * 1.15) * 0.13;
+      leftFootY = reducedMotion ? 0 : Math.max(0, Math.sin(beat * 1.15)) * -size * 0.10;
+      rightFootY = reducedMotion ? 0 : Math.max(0, -Math.sin(beat * 1.15)) * -size * 0.10;
+      leftArmAngle = 2.0 + Math.sin(beat * 1.15) * 0.65;
+      rightArmAngle = -2.0 + Math.sin(beat * 1.15) * 0.65;
+      mouthOpen = reducedMotion ? 0.35 : 0.45 + Math.abs(Math.sin(beat * 1.15)) * 0.35;
+      break;
+    case 'idle':
+    default:
+      smile = 0.9;
+      bodyTilt = Math.sin(t * 1.3) * 0.02;
+      break;
+  }
+
+  ctx.save();
+
+  // Warm golden aura around Santa (brighter during victory dance)
+  const auraR = size * (showSparkleAura ? 0.95 : 0.68);
+  const aura = ctx.createRadialGradient(x, y, size * 0.06, x, y, auraR);
+  aura.addColorStop(0, showSparkleAura ? 'rgba(255, 226, 134, 0.34)' : 'rgba(255, 212, 118, 0.18)');
+  aura.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = aura;
+  ctx.beginPath();
+  ctx.arc(x, y, auraR, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Contact shadow
+  ctx.fillStyle = 'rgba(6, 12, 26, 0.42)';
+  ctx.beginPath();
+  ctx.ellipse(x, y + size * 0.36, size * (0.28 - (hop / Math.max(1, size)) * 0.45), size * 0.09, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  const s = size * 0.42;
+  ctx.translate(x, y - hop);
+  ctx.scale(flipX, 1);
+  ctx.rotate(bodyTilt);
+  ctx.scale(1 + breath * 0.4, 1 - breath * 0.4);
+
+  // Little winter boots (moving left/right while dancing!)
+  ctx.fillStyle = '#1b1822';
+  drawRoundedRect(ctx, -s * 0.36, s * 0.62 + leftFootY * 0.8, s * 0.28, s * 0.22, s * 0.08);
+  ctx.fill();
+  drawRoundedRect(ctx, s * 0.08, s * 0.62 + rightFootY * 0.8, s * 0.28, s * 0.22, s * 0.08);
+  ctx.fill();
+
+  // Helper to draw Santa's crimson coat arms & cozy white mittens
+  const drawArm = (ax, ay, angle) => {
+    ctx.save();
+    ctx.translate(ax, ay);
+    ctx.rotate(angle);
+    ctx.fillStyle = '#c43242';
+    drawRoundedRect(ctx, -s * 0.12, 0, s * 0.24, s * 0.46, s * 0.11);
+    ctx.fill();
+    ctx.fillStyle = '#f8f6f0';
+    drawRoundedRect(ctx, -s * 0.13, s * 0.36, s * 0.26, s * 0.11, s * 0.05);
+    ctx.fill();
+    ctx.fillStyle = '#9f2334';
+    ctx.beginPath();
+    ctx.arc(0, s * 0.50, s * 0.12, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  };
+
+  // Left arm behind belly
+  drawArm(-s * 0.42, -s * 0.02, leftArmAngle);
+
+  // Jolly round crimson coat body
+  const coatGrad = ctx.createLinearGradient(-s * 0.5, -s * 0.1, s * 0.5, s * 0.7);
+  coatGrad.addColorStop(0, '#d83e50');
+  coatGrad.addColorStop(0.65, '#b8293b');
+  coatGrad.addColorStop(1, '#7a1726');
+  ctx.fillStyle = coatGrad;
+  ctx.beginPath();
+  ctx.moveTo(-s * 0.36, -s * 0.06);
+  ctx.quadraticCurveTo(0, -s * 0.18, s * 0.36, -s * 0.06);
+  ctx.quadraticCurveTo(s * 0.62, s * 0.36, s * 0.50, s * 0.66);
+  ctx.quadraticCurveTo(0, s * 0.76, -s * 0.50, s * 0.66);
+  ctx.quadraticCurveTo(-s * 0.62, s * 0.36, -s * 0.36, -s * 0.06);
+  ctx.closePath();
+  ctx.fill();
+
+  // Fluffy white coat trim along bottom & center
+  ctx.fillStyle = '#f7f5ee';
+  drawRoundedRect(ctx, -s * 0.50, s * 0.58, s * 1.0, s * 0.14, s * 0.07);
+  ctx.fill();
+  drawRoundedRect(ctx, -s * 0.08, -s * 0.08, s * 0.16, s * 0.72, s * 0.06);
+  ctx.fill();
+
+  // Black leather belt & warm brass buckle
+  ctx.fillStyle = '#201926';
+  drawRoundedRect(ctx, -s * 0.50, s * 0.28, s * 1.0, s * 0.16, s * 0.04);
+  ctx.fill();
+  ctx.strokeStyle = PALETTE.brassLight;
+  ctx.lineWidth = Math.max(1.8, s * 0.07);
+  drawRoundedRect(ctx, -s * 0.14, s * 0.25, s * 0.28, s * 0.22, s * 0.04);
+  ctx.stroke();
+
+  // Face
+  ctx.fillStyle = '#f6ccb5';
+  ctx.beginPath();
+  ctx.arc(0, -s * 0.32, s * 0.32, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Rosy cheeks & cute button nose
+  ctx.fillStyle = 'rgba(232, 114, 118, 0.45)';
+  ctx.beginPath();
+  ctx.arc(-s * 0.16, -s * 0.26, s * 0.075, 0, Math.PI * 2);
+  ctx.arc(s * 0.16, -s * 0.26, s * 0.075, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Fluffy white beard
+  ctx.fillStyle = '#f7f5ee';
+  ctx.beginPath();
+  ctx.moveTo(-s * 0.33, -s * 0.24);
+  ctx.quadraticCurveTo(-s * 0.38, s * 0.16, 0, s * 0.24);
+  ctx.quadraticCurveTo(s * 0.38, s * 0.16, s * 0.33, -s * 0.24);
+  ctx.quadraticCurveTo(0, -s * 0.12, -s * 0.33, -s * 0.24);
+  ctx.closePath();
+  ctx.fill();
+
+  // Mouth (animated when talking / happy / worried!)
+  ctx.save();
+  if (mouthOpen > 0.12) {
+    ctx.fillStyle = '#6f2432';
+    ctx.beginPath();
+    ctx.ellipse(0, -s * 0.12, s * 0.09, s * (0.04 + mouthOpen * 0.06), 0, 0, Math.PI * 2);
+    ctx.fill();
+  } else {
+    ctx.strokeStyle = '#6f2432';
+    ctx.lineWidth = Math.max(1.4, s * 0.05);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-s * 0.10, -s * 0.13);
+    ctx.quadraticCurveTo(0, -s * 0.13 + smile * s * 0.09, s * 0.10, -s * 0.13);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // Warm mustache & rosy nose
+  ctx.fillStyle = '#fffdf8';
+  ctx.beginPath();
+  ctx.ellipse(-s * 0.10, -s * 0.20, s * 0.12, s * 0.055, -0.22, 0, Math.PI * 2);
+  ctx.ellipse(s * 0.10, -s * 0.20, s * 0.12, s * 0.055, 0.22, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = '#e58886';
+  ctx.beginPath();
+  ctx.arc(0, -s * 0.25, s * 0.072, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Eyes (natural blink!)
+  ctx.fillStyle = '#231a24';
+  if (blink) {
+    ctx.strokeStyle = '#231a24';
+    ctx.lineWidth = Math.max(1.4, s * 0.05);
+    ctx.beginPath();
+    ctx.moveTo(-s * 0.17, -s * 0.36);
+    ctx.lineTo(-s * 0.07, -s * 0.36);
+    ctx.moveTo(s * 0.07, -s * 0.36);
+    ctx.lineTo(s * 0.17, -s * 0.36);
+    ctx.stroke();
+  } else {
+    ctx.beginPath();
+    ctx.arc(-s * 0.12, -s * 0.36, s * 0.048, 0, Math.PI * 2);
+    ctx.arc(s * 0.12, -s * 0.36, s * 0.048, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Expressive white eyebrows
+  ctx.strokeStyle = '#f7f5ee';
+  ctx.lineWidth = Math.max(1.6, s * 0.055);
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(-s * 0.19, -s * 0.44 + browTilt * s * 0.06);
+  ctx.lineTo(-s * 0.06, -s * 0.44 - browTilt * s * 0.06);
+  ctx.moveTo(s * 0.06, -s * 0.44 - browTilt * s * 0.06);
+  ctx.lineTo(s * 0.19, -s * 0.44 + browTilt * s * 0.06);
+  ctx.stroke();
+
+  // Classic pointed crimson Santa hat with swinging fluffy pom-pom
+  const hatWag = reducedMotion ? 0 : Math.sin(beat * 0.8 + bodyTilt * 4) * s * 0.10;
+  ctx.fillStyle = '#c73545';
+  ctx.beginPath();
+  ctx.moveTo(-s * 0.36, -s * 0.48);
+  ctx.quadraticCurveTo(-s * 0.10, -s * 1.06, s * 0.48, -s * 0.68 + hatWag);
+  ctx.quadraticCurveTo(s * 0.24, -s * 0.46, s * 0.36, -s * 0.48);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.fillStyle = '#f7f5ee';
+  drawRoundedRect(ctx, -s * 0.40, -s * 0.54, s * 0.80, s * 0.14, s * 0.07);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(s * 0.52, -s * 0.66 + hatWag, s * 0.12, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Right arm in front for expressive gestures (pointing / thinking / waving!)
+  drawArm(s * 0.42, -s * 0.02, rightArmAngle);
+
+  // Tiny floating sparkle glints during victory dance
+  if (showSparkleAura && !reducedMotion) {
+    for (let i = 0; i < 4; i++) {
+      const a = t * 1.8 + (Math.PI / 2) * i;
+      const sx = Math.cos(a) * s * 0.92;
+      const sy = Math.sin(a) * s * 0.65 - s * 0.1;
+      ctx.fillStyle = i % 2 === 0 ? '#fff5c2' : '#ffd86b';
+      ctx.beginPath();
+      ctx.arc(sx, sy, Math.max(1.8, s * 0.055), 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  ctx.restore();
+}
