@@ -69,6 +69,31 @@ export function resolveBuildId(envOverride) {
 export const BUILD_ID = resolveBuildId();
 
 /**
+ * Determine whether the compact prototype label should be shown on screen.
+ * Shows during local development, when a real build ID is present, or when
+ * explicitly enabled via `VITE_SHOW_PROTO_LABEL=1`. Hides `PROTO-01 · LOCAL`
+ * in production builds unless explicitly opted in.
+ */
+export function shouldShowPrototypeLabel(buildId = BUILD_ID, options = {}) {
+  const id = normalizeBuildId(buildId);
+  if (typeof options.showOverride === 'boolean') return options.showOverride;
+
+  let isProd = false;
+  let explicitShow = false;
+  try {
+    const viteEnv = typeof import.meta !== 'undefined' ? import.meta.env : undefined;
+    if (viteEnv) {
+      isProd = Boolean(viteEnv.PROD);
+      explicitShow = String(viteEnv.VITE_SHOW_PROTO_LABEL || '') === '1';
+    }
+  } catch { /* ignore */ }
+
+  if (explicitShow) return true;
+  if (id === 'LOCAL' && isProd) return false;
+  return true;
+}
+
+/**
  * Format the compact display badge, e.g.
  *   - `'PROTO-01 · BUILD-a1b2c3d'` when a real build ID is present
  *   - `'PROTO-01 · LOCAL'` when running locally without build metadata

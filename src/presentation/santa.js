@@ -160,28 +160,42 @@ export const SANTA_SCRIPTS = Object.freeze({
 
 /**
  * Exact expected local voice filenames inside `public/audio/santa/`.
- * Drop pre-recorded or TTS-generated natural MP3 files here to enable
- * warm, instant, zero-latency Santa speech with no code changes.
+ * Every story line in `SANTA_SCRIPTS` has its own dedicated MP3 filename.
+ * Generate them during development with `scripts/generate-santa-voices.mjs`
+ * (using server/dev env keys — never Vite browser keys).
+ *
+ * `greeting:ho-ho-ho` keeps the user's real uploaded `ho-ho-ho.mp3` recording.
+ * When a story clip file is not present yet, subtitles display cleanly without
+ * pretending audio played.
  */
 export const SANTA_VOICE_FILES = Object.freeze({
   'greeting:ho-ho-ho': 'ho-ho-ho.mp3',
-  'title:intro': 'ho-ho-ho.mp3',
+  'title:intro': 'title-intro.mp3',
   'intro:first-echo': 'first-echo-intro.mp3',
   'hint:first-echo': 'first-echo-hint.mp3',
-  'victory:first-echo': 'ho-ho-ho.mp3',
+  'encouragement:first-echo:progressEcho': 'first-echo-progress-echo.mp3',
+  'encouragement:first-echo:progressGate': 'first-echo-progress-gate.mp3',
+  'victory:first-echo': 'first-echo-victory.mp3',
   'intro:two-hands': 'two-hands-intro.mp3',
   'hint:two-hands': 'two-hands-hint.mp3',
-  'victory:two-hands': 'ho-ho-ho.mp3',
+  'encouragement:two-hands:progressEcho': 'two-hands-progress-echo.mp3',
+  'encouragement:two-hands:progressGate': 'two-hands-progress-gate.mp3',
+  'victory:two-hands': 'two-hands-victory.mp3',
   'intro:lantern-grove': 'lantern-grove-intro.mp3',
   'hint:lantern-grove': 'lantern-grove-hint.mp3',
-  'victory:lantern-grove': 'ho-ho-ho.mp3',
+  'encouragement:lantern-grove:progressEcho': 'lantern-grove-progress-echo.mp3',
+  'encouragement:lantern-grove:progressLantern': 'lantern-grove-progress-lantern.mp3',
+  'encouragement:lantern-grove:progressGate': 'lantern-grove-progress-gate.mp3',
+  'victory:lantern-grove': 'lantern-grove-victory.mp3',
   'intro:echo-choir': 'echo-choir-intro.mp3',
   'hint:echo-choir': 'echo-choir-hint.mp3',
+  'encouragement:echo-choir:progressEcho': 'echo-choir-progress-echo.mp3',
   'encouragement:echo-choir:progressMelody1': 'echo-choir-note-c.mp3',
   'encouragement:echo-choir:progressMelody2': 'echo-choir-note-g.mp3',
+  'encouragement:echo-choir:progressMelodyReset': 'echo-choir-melody-reset.mp3',
   'encouragement:echo-choir:progressGate': 'echo-choir-gate.mp3',
-  'victory:echo-choir': 'ho-ho-ho.mp3',
-  'campaignVictory:victory': 'ho-ho-ho.mp3',
+  'victory:echo-choir': 'echo-choir-victory.mp3',
+  'campaignVictory:victory': 'campaign-victory.mp3',
 });
 
 const LEVEL_ORDER = ['first-echo', 'two-hands', 'lantern-grove', 'echo-choir'];
@@ -650,10 +664,11 @@ export function createSantaStoryteller(options = {}) {
     }
   }
 
-  return {
+    return {
     getFallbackDialogue,
     requestDialogue,
     speak,
+    playLaugh: () => speak('Ho ho ho!', 'greeting:ho-ho-ho', { force: true }),
     replay: () => speak(currentLine, currentClipKey, { force: true }),
     skip,
     stopSpeaking,

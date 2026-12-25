@@ -16,11 +16,29 @@ import {
   formatPrototypeLabel,
   formatRunReport,
   normalizeBuildId,
+  shouldShowPrototypeLabel,
 } from './buildInfo.js';
 
 const TUTORIAL_STORAGE_KEY = 'echoes-of-christmas-tutorial-seen';
 const PROGRESS_STORAGE_KEY = 'echoes-of-christmas-progress';
+const VISITED_STORAGE_KEY = 'echoes-of-christmas-visited';
 const REDUCED_MOTION_KEY = 'echoes-of-christmas-reduced-motion';
+
+function loadHasVisited() {
+  try {
+    return typeof window !== 'undefined' && window.localStorage?.getItem(VISITED_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function saveHasVisited() {
+  try {
+    if (typeof window !== 'undefined') {
+      window.localStorage?.setItem(VISITED_STORAGE_KEY, '1');
+    }
+  } catch { /* ignore */ }
+}
 
 function loadSavedProgress() {
   try {
@@ -219,7 +237,8 @@ async function copyTextToClipboard(text) {
   }
 }
 
-function buildProtoBadgeHtml(protoLabel, buildId, extraClass = '') {
+function buildProtoBadgeHtml(protoLabel, buildId, extraClass = '', showProto = true) {
+  if (!showProto) return '';
   const srText = buildId === 'LOCAL'
     ? `Prototype ${PROTOTYPE_ID}, local build`
     : `Prototype ${PROTOTYPE_ID}, build ${buildId}`;
@@ -235,6 +254,7 @@ export function createGameUI(root, options = {}) {
   const levels = Array.isArray(options.levels) ? options.levels : [];
   const buildId = options.buildId !== undefined ? normalizeBuildId(options.buildId) : BUILD_ID;
   const protoLabel = formatPrototypeLabel(buildId);
+  const showProto = shouldShowPrototypeLabel(buildId, { showOverride: options.showPrototypeLabel });
   const santa = options.santa || createSantaStoryteller({
     aiEndpoint: options.santaApiUrl,
     voiceMuted: options.voiceMuted,
@@ -303,6 +323,14 @@ export function createGameUI(root, options = {}) {
   let santaVisible = false;
   let santaText = '';
   let santaHasSpokenTitle = false;
+  let isReturningVisitor = loadHasVisited() || Boolean(savedProgress);
+  if (!isReturningVisitor) {
+    saveHasVisited();
+  }
+  let welcomeBubbleDone = false;
+  let welcomeBubbleState = 'hidden'; // 'hidden' | 'showing' | 'fading'
+  let welcomeFadeTimer = null;
+  let welcomeHideTimer = null;
   let lastSantaLevelIntro = -1;
   let lastSantaEchoMilestone = 0;
   let lastSantaGateOpen = false;
@@ -322,7 +350,7 @@ export function createGameUI(root, options = {}) {
           </div>
         </div>
         <div class="eoc-glass eoc-objective" data-role="objective" aria-live="polite"></div>
-        <div class="eoc-hud-proto">${buildProtoBadgeHtml(protoLabel, buildId)}</div>
+        <div class="eoc-hud-proto">${buildProtoBadgeHtml(protoLabel, buildId, '', showProto)}</div>
       </div>
 
       <div class="eoc-hud-right">
@@ -736,6 +764,49 @@ export function createGameUI(root, options = {}) {
     `;
   }
 
+  function clearWelcomeBubbleTimers() {
+    if (welcomeFadeTimer) {
+      window.clearTimeout(welcomeFadeTimer);
+      welcomeFadeTimer = null;
+    }
+    if (welcomeHideTimer) {
+      window.clearTimeout(welcomeHideTimer);
+      welcomeHideTimer = null;
+    }
+  }
+
+  function hideWelcomeBubbleImmediately() {
+    clearWelcomeBubbleTimers();
+    welcomeBubbleState = 'hidden';
+    const bubble = elOverlayHost.querySelector('[data-role="santa-welcome-bubble"]');
+    if (bubble) {
+      bubble.hidden = true;
+      bubble.classList.remove('is-visible', 'is-fading');
+    }
+  }
+
+  function startWelcomeBubbleOnce() {
+    if (welcomeBubbleDone || state.screen !== 'title' || modalView) return;
+    welcomeBubbleDone = true;
+    welcomeBubbleState = 'showing';
+
+    const showDurationMs = reducedMotion ? 3200 : 3600;
+    const fadeDurationMs = reducedMotion ? 50 : 560;
+    clearWelcomeBubbleTimers();
+    welcomeFadeTimer = window.setTimeout(() => {
+      welcomeFadeTimer = null;
+      welcomeBubbleState = 'fading';
+      const bubble = elOverlayHost.querySelector('[data-role="santa-welcome-bubble"]');
+      if (bubble) {
+        bubble.classList.add('is-fading');
+      }
+      welcomeHideTimer = window.setTimeout(() => {
+        welcomeHideTimer = null;
+        hideWelcomeBubbleImmediately();
+      }, fadeDurationMs);
+    }, showDurationMs);
+  }
+
   function buildAudioSettingsOverlay() {
     const active = getActiveAudio();
     const musicOn = !musicMuted;
@@ -800,6 +871,13 @@ export function createGameUI(root, options = {}) {
             </button>
           </div>
 
+          <div class="eoc-voice-note">
+            <p><strong>Restart Game:</strong> Start a fresh journey from Level 1. We will ask before clearing your saved progress.</p>
+            <button type="button" class="eoc-btn eoc-btn-ghost eoc-btn-sm" data-action="ask-restart-game">
+              Restart Game
+            </button>
+          </div>
+
           <div class="eoc-test-panel">
             <p class="eoc-kicker">Test Sounds</p>
             <div class="eoc-test-buttons">
@@ -859,17 +937,47 @@ export function createGameUI(root, options = {}) {
 
   function buildTitleOverlay() {
     const hasSave = Boolean(savedProgress);
-    const savedLvlNum = hasSave ? (savedProgress.levelIndex ?? 0) + 1 : 1;
-    const greeting = 'Ho, ho, ho! Welcome back! The village is waiting for you.';
+    const savedLvlNum = hasSave
+      ? Math.max(1, Math.min(levels.length || 4, (savedProgress.levelIndex ?? 0) + 1))
+      : 1;
+    const greeting = isReturningVisitor
+      ? 'Welcome back! The village is waiting for you.'
+      : 'Welcome! The village is waiting for you.';
+    const bubbleText = isReturningVisitor
+      ? 'Ho ho ho! Welcome back to Mistlewick!'
+      : 'Ho ho ho! Welcome to Mistlewick!';
     const musicOn = !muted && !musicMuted;
+
+    if (!modalView) {
+      startWelcomeBubbleOnce();
+    }
+    const bubbleVisible = welcomeBubbleState === 'showing' || welcomeBubbleState === 'fading';
+    const bubbleClasses = [
+      'eoc-santa-welcome-bubble',
+      bubbleVisible ? 'is-visible' : '',
+      welcomeBubbleState === 'fading' ? 'is-fading' : '',
+    ].filter(Boolean).join(' ');
 
     return `
       <section class="eoc-dashboard" aria-label="Echoes of Christmas home dashboard">
         <div class="eoc-dash-top">
-          <div class="eoc-dash-proto">${buildProtoBadgeHtml(protoLabel, buildId)}</div>
-          <button type="button" class="eoc-icon-btn eoc-dash-sound" data-action="toggle-music" aria-pressed="${musicOn ? 'true' : 'false'}" aria-label="${musicOn ? 'Turn music off' : 'Turn music on'}" title="Music ${musicOn ? 'On' : 'Off'}">
+          <div class="eoc-dash-proto">${buildProtoBadgeHtml(protoLabel, buildId, '', showProto)}</div>
+          <button
+            type="button"
+            class="eoc-dash-music-btn ${musicOn ? 'is-on' : 'is-off'}"
+            data-action="toggle-music"
+            aria-pressed="${musicOn ? 'true' : 'false'}"
+            aria-label="${musicOn ? 'Mute music' : 'Turn music on'}"
+            title="${musicOn ? 'Mute music' : 'Turn music on'}"
+          >
             ${musicOn ? ICONS.soundOn : ICONS.soundOff}
+            <span>${musicOn ? 'Music On' : 'Music Off'}</span>
           </button>
+        </div>
+
+        <div class="${bubbleClasses}" data-role="santa-welcome-bubble" role="status" aria-live="polite" ${bubbleVisible ? '' : 'hidden'}>
+          <span class="eoc-welcome-speaker">Santa</span>
+          <p>${escapeHtml(bubbleText)}</p>
         </div>
 
         <div class="eoc-dash-panel">
@@ -879,22 +987,30 @@ export function createGameUI(root, options = {}) {
           <p class="eoc-dash-subtitle">A magical journey through Mistlewick</p>
 
           <div class="eoc-dash-santa-note" aria-label="Message from Santa">
-            <div class="eoc-santa-avatar pose-happy">${ICONS.santa}</div>
-            <p>“${escapeHtml(greeting)}”</p>
+            <div class="eoc-santa-avatar pose-idle">${ICONS.santa}</div>
+            <p>${escapeHtml(greeting)}</p>
           </div>
 
           <div class="eoc-dash-buttons">
-            <button type="button" class="eoc-btn eoc-btn-primary eoc-dash-play" data-action="play-dashboard">
-              Play Game
-            </button>
-            <button type="button" class="eoc-btn eoc-btn-gold-outline" data-action="continue-game" ${hasSave ? '' : 'disabled aria-disabled="true"'}>
-              ${hasSave ? `Continue (Level ${savedLvlNum})` : 'Continue'}
-            </button>
+            ${hasSave
+              ? `
+                <button type="button" class="eoc-btn eoc-btn-primary eoc-dash-play" data-action="continue-game">
+                  Continue — Level ${savedLvlNum}
+                </button>
+                <button type="button" class="eoc-btn eoc-btn-gold-outline" data-action="ask-restart-game">
+                  New Game
+                </button>
+              `
+              : `
+                <button type="button" class="eoc-btn eoc-btn-primary eoc-dash-play" data-action="play-dashboard">
+                  Play Game
+                </button>
+              `
+            }
             <div class="eoc-dash-sub-grid">
               <button type="button" class="eoc-btn eoc-btn-ghost eoc-btn-sm" data-action="open-levels">Select Level</button>
               <button type="button" class="eoc-btn eoc-btn-ghost eoc-btn-sm" data-action="open-instructions">How to Play</button>
-              <button type="button" class="eoc-btn eoc-btn-ghost eoc-btn-sm" data-action="open-audio">Settings</button>
-              <button type="button" class="eoc-btn eoc-btn-ghost eoc-btn-sm" data-action="ask-restart-game">Restart Game</button>
+              <button type="button" class="eoc-btn eoc-btn-ghost eoc-btn-sm eoc-dash-settings-span" data-action="open-audio">Settings</button>
             </div>
           </div>
         </div>
@@ -940,7 +1056,7 @@ export function createGameUI(root, options = {}) {
               <h2 id="eoc-levels-heading">Select a Level</h2>
             </div>
             <div class="eoc-header-right">
-              ${buildProtoBadgeHtml(protoLabel, buildId, 'eoc-proto-header')}
+              ${buildProtoBadgeHtml(protoLabel, buildId, 'eoc-proto-header', showProto)}
               <button type="button" class="eoc-icon-btn" data-action="close-modal" aria-label="Close level select">✕</button>
             </div>
           </div>
@@ -1025,7 +1141,7 @@ export function createGameUI(root, options = {}) {
             <button type="button" class="eoc-btn eoc-btn-ghost" data-action="title">Dashboard</button>
           </div>
           <div class="eoc-card-footer-meta">
-            ${buildProtoBadgeHtml(protoLabel, buildId)}
+            ${buildProtoBadgeHtml(protoLabel, buildId, '', showProto)}
           </div>
         </div>
       </div>
@@ -1100,7 +1216,7 @@ export function createGameUI(root, options = {}) {
           ${buildCopyFeedbackMarkup()}
 
           <div class="eoc-card-footer-meta">
-            ${buildProtoBadgeHtml(protoLabel, buildId)}
+            ${buildProtoBadgeHtml(protoLabel, buildId, '', showProto)}
           </div>
         </div>
       </section>
@@ -1198,8 +1314,11 @@ export function createGameUI(root, options = {}) {
 
     if (state.screen === 'title' && !santaHasSpokenTitle) {
       santaHasSpokenTitle = true;
-      showSantaLine({ type: 'title' }, { autoSpeak: true, pose: 'worried', poseDurationMs: 0 });
+      // Keep the landing page welcome bubble independent from story dialogue.
+      // Santa's actual story intro begins cleanly when entering Level 1.
+      santaVisible = false;
     } else if (state.screen === 'playing' && (prevScreen !== 'playing' || prevLevel !== state.levelIndex || lastSantaLevelIntro !== state.levelIndex)) {
+      hideWelcomeBubbleImmediately();
       if (lastSantaLevelIntro !== state.levelIndex) {
         lastSantaLevelIntro = state.levelIndex;
         showSantaLine({
@@ -1792,6 +1911,7 @@ export function createGameUI(root, options = {}) {
     destroy() {
       stopTutorial();
       clearCopyFeedback();
+      clearWelcomeBubbleTimers();
       santa.destroy();
       if (melodyResetTimer) {
         window.clearTimeout(melodyResetTimer);

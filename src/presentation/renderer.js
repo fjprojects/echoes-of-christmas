@@ -422,6 +422,15 @@ export function createRenderer(canvas, options = {}) {
   let elapsed = 0;
   let destroyed = false;
 
+  // Subtle dashboard parallax (desktop mouse-follow; auto-disabled under reduced motion)
+  const coarsePointer = typeof window !== 'undefined' && window.matchMedia
+    ? window.matchMedia('(hover: none) and (pointer: coarse)').matches
+    : false;
+  let targetParallaxX = 0;
+  let targetParallaxY = 0;
+  let parallaxX = 0;
+  let parallaxY = 0;
+
   function buildStars() {
     const rand = seededRandom(90817263 + Math.round(width) + Math.round(height));
     const count = Math.min(70, Math.max(24, Math.floor(width / 22)));
@@ -825,6 +834,18 @@ export function createRenderer(canvas, options = {}) {
       if (lightsReveal >= 1) lightsRevealTimer = 0;
     }
 
+    // Smooth subtle parallax only on title/victory vistas (never moves gameplay board!)
+    if (reducedMotion || (state.screen !== 'title' && state.screen !== 'victory')) {
+      targetParallaxX = 0;
+      targetParallaxY = 0;
+    } else if (coarsePointer) {
+      targetParallaxX = Math.sin(elapsed * 0.28) * 0.35;
+      targetParallaxY = Math.cos(elapsed * 0.21) * 0.2;
+    }
+    const pLerp = Math.min(1, dt * 3.8);
+    parallaxX += (targetParallaxX - parallaxX) * pLerp;
+    parallaxY += (targetParallaxY - parallaxY) * pLerp;
+
     // Advance actor glide animations
     const stepSpeed = reducedMotion ? 100 : 7.5;
     for (const v of actorVisuals.values()) {
@@ -1050,31 +1071,72 @@ export function createRenderer(canvas, options = {}) {
   }
 
   function renderFrame() {
-    // 1. Static cached village sky, moon, ridges, cottages
-    ctx.drawImage(bgCanvas, 0, 0, width, height);
+    const isVista = state.screen === 'title' || state.screen === 'victory' || state.gridWidth === 0;
+    const useParallax = isVista && !reducedMotion;
+    const px = useParallax ? parallaxX : 0;
+    const py = useParallax ? parallaxY : 0;
+
+    // 1. Static cached village sky, moon, ridges, cottages (subtle overscale for parallax edges)
+    ctx.save();
+    if (useParallax) {
+      ctx.translate(-px * 12 - 14, -py * 7 - 9);
+      ctx.drawImage(bgCanvas, 0, 0, width + 28, height + 18);
+    } else {
+      ctx.drawImage(bgCanvas, 0, 0, width, height);
+    }
+    ctx.restore();
 
     // 1b. Live warm glow pulse over cottage windows during celebrations
+    ctx.save();
+    if (useParallax) ctx.translate(-px * 12, -py * 7);
     drawWindowGlowOverlay(ctx, villageWindows, windowGlow, elapsed, reducedMotion);
+    ctx.restore();
 
     // 2. Animated aurora ribbons & twinkling stars
+    ctx.save();
+    if (useParallax) ctx.translate(-px * 5, -py * 3);
     drawAurora(ctx, width, height, elapsed, 0.9 + victoryGlow * 0.65, reducedMotion);
     drawTwinklingStars(ctx, stars, elapsed, reducedMotion);
+    ctx.restore();
 
     // 3. Chimney smoke behind foreground elements
+    ctx.save();
+    if (useParallax) ctx.translate(-px * 12, -py * 7);
     effects.drawBackgroundEffects(ctx);
+    ctx.restore();
 
     // 4. Upper festive fairy-light garlands framing the village sky
-    const isVista = state.screen === 'title' || state.screen === 'victory' || state.gridWidth === 0;
     if (isVista || victoryGlow > 0.1) {
       const garlandBoost = Math.min(3, state.treeTier + (victoryGlow > 0.2 ? 1 : 0));
-      drawGarland(ctx, -10, height * 0.10, width * 0.28, height * 0.04, 8, elapsed, garlandBoost, reducedMotion);
-      drawGarland(ctx, width * 0.72, height * 0.04, width + 10, height * 0.11, 8, elapsed, garlandBoost, reducedMotion);
+      ctx.save();
+      if (useParallax) ctx.translate(-px * 16, -py * 9);
+      drawGarland(ctx, -16, height * 0.10, width * 0.28, height * 0.04, 8, elapsed, garlandBoost, reducedMotion);
+      drawGarland(ctx, width * 0.72, height * 0.04, width + 16, height * 0.11, 8, elapsed, garlandBoost, reducedMotion);
+      ctx.restore();
     }
 
-    // 5. Central Great Everlight
+    // 5. Soft golden halo behind the Great Everlight on vistas
+    if (isVista) {
+      const pulse = reducedMotion ? 1 : (0.94 + Math.sin(elapsed * 1.45) * 0.06);
+      const glowR = treeAnchor.height * 0.92 * pulse;
+      const haloX = treeAnchor.x - px * 18;
+      const haloY = treeAnchor.y - treeAnchor.height * 0.44 - py * 10;
+      const halo = ctx.createRadialGradient(haloX, haloY, glowR * 0.08, haloX, haloY, glowR);
+      halo.addColorStop(0, `rgba(255, 224, 134, ${0.22 + victoryGlow * 0.14})`);
+      halo.addColorStop(0.55, 'rgba(246, 196, 83, 0.07)');
+      halo.addColorStop(1, 'rgba(246, 196, 83, 0)');
+      ctx.fillStyle = halo;
+      ctx.beginPath();
+      ctx.arc(haloX, haloY, glowR, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 6. Central Great Everlight & foreground characters (foreground parallax layer)
+    ctx.save();
+    if (useParallax) ctx.translate(-px * 18, -py * 10);
     drawGreatEverlight(ctx, treeAnchor.x, treeAnchor.y, treeAnchor.height, elapsed, state.treeTier, victoryGlow, reducedMotion, lightsReveal);
 
-    // 6. On title screen, place Nell & a friendly Frost Echo admiring the Great Everlight!
+    // 7. On title screen, place Nell, Frost Echo & Santa admiring the Great Everlight!
     if (state.screen === 'title') {
       const charSize = Math.max(46, Math.min(72, width * 0.055));
       const baseY = treeAnchor.y + 8;
@@ -1134,8 +1196,11 @@ export function createRenderer(canvas, options = {}) {
         time: elapsed,
         reducedMotion,
       });
-    } else {
-      // 7. Gameplay puzzle board
+    }
+    ctx.restore();
+
+    if (state.screen !== 'title' && state.screen !== 'victory') {
+      // Gameplay puzzle board (strictly crisp, zero parallax)
       drawBoard(ctx);
 
       // Draw living Santa on the right side of the board when there is comfortable desktop space
@@ -1158,6 +1223,22 @@ export function createRenderer(canvas, options = {}) {
 
     // 8. Foreground particles, ribbons, falling snow, rewind shimmer
     effects.drawForegroundEffects(ctx);
+
+    // 9. Subtle vignette around screen edges on landing/victory vistas
+    if (isVista) {
+      const vig = ctx.createRadialGradient(
+        width * 0.5,
+        height * 0.48,
+        Math.min(width, height) * 0.34,
+        width * 0.5,
+        height * 0.5,
+        Math.max(width, height) * 0.72
+      );
+      vig.addColorStop(0, 'rgba(4, 10, 24, 0)');
+      vig.addColorStop(1, 'rgba(3, 7, 18, 0.48)');
+      ctx.fillStyle = vig;
+      ctx.fillRect(0, 0, width, height);
+    }
   }
 
   function loop(ts) {
@@ -1180,6 +1261,20 @@ export function createRenderer(canvas, options = {}) {
   }
   const onWindowResize = () => updateSize();
   window.addEventListener('resize', onWindowResize);
+
+  const onPointerMove = (e) => {
+    if (reducedMotion || coarsePointer || !width || !height) return;
+    targetParallaxX = ((e.clientX / width) - 0.5) * 1.6;
+    targetParallaxY = ((e.clientY / height) - 0.5) * 1.2;
+  };
+  const onPointerLeave = () => {
+    targetParallaxX = 0;
+    targetParallaxY = 0;
+  };
+  if (!coarsePointer) {
+    window.addEventListener('pointermove', onPointerMove, { passive: true });
+    document.addEventListener('mouseleave', onPointerLeave, { passive: true });
+  }
 
   const onMotionChange = (e) => {
     if (readStoredReducedMotion() === null) setReducedMotion(e.matches);
@@ -1204,6 +1299,8 @@ export function createRenderer(canvas, options = {}) {
       if (rafId !== null) window.cancelAnimationFrame(rafId);
       resizeObserver?.disconnect();
       window.removeEventListener('resize', onWindowResize);
+      window.removeEventListener('pointermove', onPointerMove);
+      document.removeEventListener('mouseleave', onPointerLeave);
       window.removeEventListener('eoc:reduced-motion', onReducedMotionEvent);
       motionQuery?.removeEventListener?.('change', onMotionChange);
     },
