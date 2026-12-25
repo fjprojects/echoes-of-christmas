@@ -678,11 +678,12 @@ export function createGameUI(root, options = {}) {
     });
   }
 
-  function showSantaLine(context, { autoSpeak = false, pose = 'talking', poseDurationMs = 3600 } = {}) {
-    santaVisible = true;
-    setSantaPose(pose, poseDurationMs);
-    applySantaAvatarPose(pose);
+  function showSantaLine(context, { autoSpeak = true, pose = 'talking', poseDurationMs = 3600, force = false } = {}) {
     santa.requestDialogue(context, (result) => {
+      if (result?.skipped) return;
+      santaVisible = true;
+      setSantaPose(pose, poseDurationMs);
+      applySantaAvatarPose(pose);
       santaText = result.text;
       renderSantaCard();
       applySantaAvatarPose(getSantaPose());
@@ -690,10 +691,10 @@ export function createGameUI(root, options = {}) {
         const inlineEl = elOverlayHost.querySelector('[data-role="santa-inline-text"]');
         if (inlineEl) inlineEl.textContent = result.text;
       }
-      if (autoSpeak && !muted && !santa.isVoiceMuted()) {
-        santa.speak(result.text);
+      if (autoSpeak && !result.isUpdate && !muted && !santa.isVoiceMuted()) {
+        santa.speak(result.text, result.clipKey, { force });
       }
-    });
+    }, { force });
   }
 
   function buildSantaInlineBox() {
@@ -1197,7 +1198,7 @@ export function createGameUI(root, options = {}) {
 
     if (state.screen === 'title' && !santaHasSpokenTitle) {
       santaHasSpokenTitle = true;
-      showSantaLine({ type: 'title' }, { pose: 'worried', poseDurationMs: 0 });
+      showSantaLine({ type: 'title' }, { autoSpeak: true, pose: 'worried', poseDurationMs: 0 });
     } else if (state.screen === 'playing' && (prevScreen !== 'playing' || prevLevel !== state.levelIndex || lastSantaLevelIntro !== state.levelIndex)) {
       if (lastSantaLevelIntro !== state.levelIndex) {
         lastSantaLevelIntro = state.levelIndex;
@@ -1243,7 +1244,7 @@ export function createGameUI(root, options = {}) {
           echoCount: curEchoCount,
           type: 'encouragement',
           progressTag: nextProg === 1 ? 'progressMelody1' : 'progressMelody2',
-        }, { pose: 'happy', poseDurationMs: 2600 });
+        }, { autoSpeak: true, pose: 'happy', poseDurationMs: 2600 });
       } else if (nextMelody.length > 0 && nextProg >= nextMelody.length && !lastSantaGateOpen) {
         lastSantaGateOpen = true;
         lastSantaMelodyStage = nextProg;
@@ -1270,7 +1271,7 @@ export function createGameUI(root, options = {}) {
           echoCount: curEchoCount,
           type: 'encouragement',
           progressTag: 'progressLantern',
-        }, { pose: 'happy', poseDurationMs: 2800 });
+        }, { autoSpeak: true, pose: 'happy', poseDurationMs: 2800 });
       } else if (anyGateOpen && !lastSantaGateOpen) {
         lastSantaGateOpen = true;
         showSantaLine({
@@ -1282,7 +1283,7 @@ export function createGameUI(root, options = {}) {
           echoCount: curEchoCount,
           type: 'encouragement',
           progressTag: 'progressGate',
-        }, { pose: 'happy', poseDurationMs: 2800 });
+        }, { autoSpeak: true, pose: 'happy', poseDurationMs: 2800 });
       } else if (curEchoCount > lastSantaEchoMilestone && lastSantaEchoMilestone === 0) {
         lastSantaEchoMilestone = curEchoCount;
         showSantaLine({
@@ -1296,7 +1297,7 @@ export function createGameUI(root, options = {}) {
           echoCount: curEchoCount,
           type: 'encouragement',
           progressTag: 'progressEcho',
-        }, { pose: 'happy', poseDurationMs: 2800 });
+        }, { autoSpeak: true, pose: 'happy', poseDurationMs: 2800 });
       }
     }
 
@@ -1498,7 +1499,7 @@ export function createGameUI(root, options = {}) {
       else if (id === 'lantern') active?.play?.('lanternOn');
       else if (id === 'rewind') active?.play?.('rewind');
       else if (id === 'victory') active?.play?.('victory');
-      else if (id === 'santa') santa.speak(santa.getFallbackDialogue({ levelId: 'echo-choir', type: 'intro' }), 'intro:echo-choir');
+      else if (id === 'santa') santa.speak(santa.getFallbackDialogue({ levelId: 'echo-choir', type: 'intro' }), 'greeting:ho-ho-ho', { force: true });
       return;
     }
 
@@ -1650,25 +1651,29 @@ export function createGameUI(root, options = {}) {
         flashKeyIndicator('rewind');
         callbacks.onRewind();
         break;
-      case 'hint':
+      case 'hint': {
         flashKeyIndicator('hint');
-        showSantaLine({
-          levelId: state.levelId,
-          levelIndex: state.levelIndex,
-          levelName: state.levelName,
-          objective: state.objective,
-          melody: state.melody,
-          melodyProgress: state.melodyProgress,
-          turn: state.turn,
-          echoCount: Array.isArray(state.echoes) ? state.echoes.length : 0,
-          type: 'hint',
-        }, { autoSpeak: true, pose: 'thinking', poseDurationMs: 4200 });
+        const openingHint = !state.hint;
+        if (openingHint) {
+          showSantaLine({
+            levelId: state.levelId,
+            levelIndex: state.levelIndex,
+            levelName: state.levelName,
+            objective: state.objective,
+            melody: state.melody,
+            melodyProgress: state.melodyProgress,
+            turn: state.turn,
+            echoCount: Array.isArray(state.echoes) ? state.echoes.length : 0,
+            type: 'hint',
+          }, { autoSpeak: true, pose: 'thinking', poseDurationMs: 4200, force: true });
+        }
         callbacks.onHint();
         break;
+      }
       case 'santa-voice': {
         const nextVoiceMuted = !santa.isVoiceMuted();
         santa.setVoiceMuted(nextVoiceMuted);
-        if (!nextVoiceMuted) santa.replay();
+        if (!nextVoiceMuted && santaVisible && !santa.wasSkipped?.()) santa.replay();
         renderSantaCard();
         root.querySelectorAll('[data-action="santa-voice"]').forEach((btn) => {
           const isPill = btn.classList.contains('eoc-audio-pill');
@@ -1685,10 +1690,13 @@ export function createGameUI(root, options = {}) {
         break;
       }
       case 'santa-replay':
+        santaVisible = true;
+        renderSantaCard();
         santa.replay();
         break;
       case 'santa-skip':
-        santa.stopSpeaking();
+        if (typeof santa.skip === 'function') santa.skip();
+        else santa.stopSpeaking();
         santaVisible = false;
         renderSantaCard();
         const inlineBox = elOverlayHost.querySelector('.eoc-santa-inline');

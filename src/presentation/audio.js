@@ -85,6 +85,7 @@ export function createAudio(options = {}) {
   // Single HTMLAudioElement for continuous uploaded background music
   let bgmEl = null;
   let fadeTimer = null;
+  let currentFadeTarget = null;
   let duckTimer = null;
   let musicWanted = false;
   let userUnlocked = false;
@@ -108,6 +109,7 @@ export function createAudio(options = {}) {
   let prevBellActors = new Map();
 
   const lastBellTimeByNote = new Map();
+  const bellPlayedNotesForTurn = new Set();
   let lastCelebrationAudioAt = -Infinity;
 
   function computeMusicTargetVolume() {
@@ -139,20 +141,25 @@ export function createAudio(options = {}) {
 
   function fadeBgmTo(targetVol, pauseAtZero = false) {
     if (!bgmEl) return;
+    const clampedTarget = Math.max(0, Math.min(1, targetVol));
+    if (fadeTimer && currentFadeTarget !== null && Math.abs(currentFadeTarget - clampedTarget) < 0.005) {
+      return;
+    }
     if (fadeTimer) {
       window.clearInterval(fadeTimer);
       fadeTimer = null;
     }
 
-    const clampedTarget = Math.max(0, Math.min(1, targetVol));
     if (Math.abs(bgmEl.volume - clampedTarget) < 0.015) {
       bgmEl.volume = clampedTarget;
+      currentFadeTarget = null;
       if (pauseAtZero && clampedTarget === 0) {
         try { bgmEl.pause(); } catch { /* ignore */ }
       }
       return;
     }
 
+    currentFadeTarget = clampedTarget;
     const stepMs = 30;
     const steps = 10;
     const startVol = bgmEl.volume;
@@ -162,6 +169,7 @@ export function createAudio(options = {}) {
       if (!bgmEl || destroyed) {
         if (fadeTimer) window.clearInterval(fadeTimer);
         fadeTimer = null;
+        currentFadeTarget = null;
         return;
       }
       tick += 1;
@@ -170,6 +178,7 @@ export function createAudio(options = {}) {
       if (t >= 1) {
         window.clearInterval(fadeTimer);
         fadeTimer = null;
+        currentFadeTarget = null;
         if (pauseAtZero && clampedTarget === 0) {
           try { bgmEl.pause(); } catch { /* ignore */ }
         }
@@ -179,6 +188,7 @@ export function createAudio(options = {}) {
 
   function syncBgmPlayback() {
     if (destroyed || !musicWanted || !userUnlocked) return;
+    if (typeof document !== 'undefined' && document.hidden) return;
     const shouldMute = muted || musicMuted;
     if (shouldMute) {
       if (bgmEl && !bgmEl.paused) {
@@ -387,8 +397,9 @@ export function createAudio(options = {}) {
     const freq = BELL_FREQUENCIES[key] || BELL_FREQUENCIES.C;
     const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const prev = lastBellTimeByNote.get(key) ?? -Infinity;
-    if (now - prev < 60) return;
+    if (now - prev < 100) return;
     lastBellTimeByNote.set(key, now);
+    bellPlayedNotesForTurn.add(key);
 
     const vol = isEcho ? 0.14 : 0.16;
     playTone(freq, { type: 'sine', gain: vol, duration: 1.85, attack: 0.006 });
@@ -532,6 +543,7 @@ export function createAudio(options = {}) {
       prevMelodyProgress = nextMelodyProgress;
       prevTurnForBells = nextTurn;
       prevBellActors = nextActorCoords;
+      bellPlayedNotesForTurn.clear();
     } else {
       if (nextScreen === 'playing' && nextBells.length > 0 && nextTurn > prevTurnForBells) {
         const bellAtCoord = new Map(nextBells.map((b) => [`${b.x},${b.y}`, b]));
@@ -542,13 +554,16 @@ export function createAudio(options = {}) {
             const bell = bellAtCoord.get(coord);
             if (bell) {
               const note = String(bell.note || bell.id).toUpperCase();
-              if (!rungNotes.has(note)) {
+              if (!rungNotes.has(note) && !bellPlayedNotesForTurn.has(note)) {
                 rungNotes.add(note);
                 playBellNote(note, id !== 'player');
               }
             }
           }
         }
+      }
+      if (nextTurn !== prevTurnForBells) {
+        bellPlayedNotesForTurn.clear();
       }
       prevTurnForBells = nextTurn;
       prevBellActors = nextActorCoords;
@@ -605,7 +620,9 @@ export function createAudio(options = {}) {
   }
 
   function setSpeechDucking(active) {
-    speechDucking = Boolean(active);
+    const next = Boolean(active);
+    if (speechDucking === next) return;
+    speechDucking = next;
     syncBgmPlayback();
   }
 
@@ -658,6 +675,8 @@ export function createAudio(options = {}) {
     setSfxVolume,
     getSfxVolume: () => sfxVolume,
     setSpeechDucking,
+    isSpeechDucking: () => speechDucking,
+    getMusicTargetVolume: () => computeMusicTargetVolume(),
     getMusicUrl: () => musicUrl,
     isMusicPlaying: () => Boolean(bgmEl && !bgmEl.paused),
     startAmbient,
@@ -665,6 +684,9 @@ export function createAudio(options = {}) {
     destroy() {
       destroyed = true;
       musicWanted = false;
+      speechDucking = false;
+      musicTempDuck = false;
+      currentFadeTarget = null;
       if (fadeTimer) { window.clearInterval(fadeTimer); fadeTimer = null; }
       if (duckTimer) { window.clearTimeout(duckTimer); duckTimer = null; }
       window.removeEventListener('pointerdown', onFirstGesture);

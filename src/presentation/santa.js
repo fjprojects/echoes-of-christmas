@@ -4,7 +4,9 @@
  * Priority order for Santa's voice:
  *   1. Pre-recorded / pre-generated natural voice assets in
  *      `./audio/santa/<clipKey>.mp3` (configurable via `voiceBaseUrl` /
- *      `voiceManifest`). Zero API keys in browser code, zero network lag.
+ *      `voiceManifest`). Currently includes the real uploaded `"Ho ho ho!"`
+ *      Santa recording (`ho-ho-ho.mp3`) for greetings and celebrations.
+ *      Zero API keys in browser code, zero network lag.
  *   2. Optional browser `speechSynthesis` fallback — OFF by default so the game
  *      never silently pretends a robotic OS voice is a natural recording.
  *   3. Always displays crisp readable subtitles using the exact same script.
@@ -162,23 +164,24 @@ export const SANTA_SCRIPTS = Object.freeze({
  * warm, instant, zero-latency Santa speech with no code changes.
  */
 export const SANTA_VOICE_FILES = Object.freeze({
-  'title:intro': 'title-intro.mp3',
+  'greeting:ho-ho-ho': 'ho-ho-ho.mp3',
+  'title:intro': 'ho-ho-ho.mp3',
   'intro:first-echo': 'first-echo-intro.mp3',
   'hint:first-echo': 'first-echo-hint.mp3',
-  'victory:first-echo': 'first-echo-victory.mp3',
+  'victory:first-echo': 'ho-ho-ho.mp3',
   'intro:two-hands': 'two-hands-intro.mp3',
   'hint:two-hands': 'two-hands-hint.mp3',
-  'victory:two-hands': 'two-hands-victory.mp3',
+  'victory:two-hands': 'ho-ho-ho.mp3',
   'intro:lantern-grove': 'lantern-grove-intro.mp3',
   'hint:lantern-grove': 'lantern-grove-hint.mp3',
-  'victory:lantern-grove': 'lantern-grove-victory.mp3',
+  'victory:lantern-grove': 'ho-ho-ho.mp3',
   'intro:echo-choir': 'echo-choir-intro.mp3',
   'hint:echo-choir': 'echo-choir-hint.mp3',
   'encouragement:echo-choir:progressMelody1': 'echo-choir-note-c.mp3',
   'encouragement:echo-choir:progressMelody2': 'echo-choir-note-g.mp3',
   'encouragement:echo-choir:progressGate': 'echo-choir-gate.mp3',
-  'victory:echo-choir': 'echo-choir-victory.mp3',
-  'campaignVictory:victory': 'campaign-victory.mp3',
+  'victory:echo-choir': 'ho-ho-ho.mp3',
+  'campaignVictory:victory': 'ho-ho-ho.mp3',
 });
 
 const LEVEL_ORDER = ['first-echo', 'two-hands', 'lantern-grove', 'echo-choir'];
@@ -249,7 +252,14 @@ export function createSantaStoryteller(options = {}) {
   let currentSource = 'script';
   let lastVoiceStatus = 'text-only'; // 'recorded' | 'browser-fallback' | 'text-only'
   let activeRequestId = 0;
+  let speechToken = 0;
   let activeAudioEl = null;
+  let activeAbortController = null;
+  let activeClipKey = '';
+  let activeLine = '';
+  let lastSkippedClipKey = '';
+  let pendingAutoSpeak = null; // { line, clipKey } queued when browser blocks autoplay
+  let unlockListenerAttached = false;
   let speaking = false;
   let destroyed = false;
 
@@ -260,6 +270,42 @@ export function createSantaStoryteller(options = {}) {
 
   function hasHtmlAudio() {
     return typeof Audio === 'function';
+  }
+
+  function detachUnlockListener() {
+    if (!unlockListenerAttached || typeof window === 'undefined') return;
+    unlockListenerAttached = false;
+    window.removeEventListener('pointerdown', onFirstGestureForVoice, true);
+    window.removeEventListener('keydown', onFirstGestureForVoice, true);
+  }
+
+  function onFirstGestureForVoice(e) {
+    detachUnlockListener();
+    const target = e?.target;
+    if (target && typeof target.closest === 'function') {
+      if (target.closest('[data-action="santa-skip"]')) {
+        pendingAutoSpeak = null;
+        return;
+      }
+      if (target.closest('[data-action="santa-voice"]')) {
+        return;
+      }
+    }
+    const pending = pendingAutoSpeak;
+    pendingAutoSpeak = null;
+    if (!pending || destroyed || voiceMuted) return;
+    if (pending.clipKey && pending.clipKey === lastSkippedClipKey) return;
+    speak(pending.line, pending.clipKey, { force: true });
+  }
+
+  function queueAutoSpeakOnGesture(line, clipKey) {
+    if (destroyed || voiceMuted || typeof window === 'undefined') return;
+    pendingAutoSpeak = { line, clipKey };
+    if (!unlockListenerAttached) {
+      unlockListenerAttached = true;
+      window.addEventListener('pointerdown', onFirstGestureForVoice, { passive: true, capture: true });
+      window.addEventListener('keydown', onFirstGestureForVoice, { passive: true, capture: true });
+    }
   }
 
   function pickWarmVoice() {
@@ -276,31 +322,74 @@ export function createSantaStoryteller(options = {}) {
     }
   }
 
-  function stopSpeaking() {
-    speaking = false;
-    getActiveAudio()?.setSpeechDucking?.(false);
-    if (activeAudioEl) {
-      try {
-        activeAudioEl.pause();
-        activeAudioEl.currentTime = 0;
-      } catch { /* ignore */ }
-      activeAudioEl = null;
-    }
-    if (hasSpeech()) {
-      try { window.speechSynthesis.cancel(); } catch { /* ignore */ }
-    }
+  function releaseAudioElement(el) {
+    if (!el) return;
+    try {
+      el.onplay = null;
+      el.onended = null;
+      el.onerror = null;
+      el.pause();
+      el.currentTime = 0;
+      if (typeof el.removeAttribute === 'function') el.removeAttribute('src');
+      else el.src = '';
+      if (typeof el.load === 'function') el.load();
+    } catch { /* ignore */ }
   }
 
-  function finishSpeech() {
-    speaking = false;
-    getActiveAudio()?.setSpeechDucking?.(false);
+  function restorePoseIfSpeaking() {
     const cur = getSantaPose();
     if (cur === 'talking' || cur === 'pointing' || cur === 'thinking') {
       setSantaPose('idle', 0);
     }
   }
 
-  function speakWithBrowserFallback(line) {
+  function stopSpeaking({ keepPending = false } = {}) {
+    speechToken += 1;
+    speaking = false;
+    activeClipKey = '';
+    activeLine = '';
+    if (!keepPending) {
+      pendingAutoSpeak = null;
+      detachUnlockListener();
+    }
+    const prevEl = activeAudioEl;
+    activeAudioEl = null;
+    if (prevEl) {
+      releaseAudioElement(prevEl);
+    }
+    if (hasSpeech()) {
+      try { window.speechSynthesis.cancel(); } catch { /* ignore */ }
+    }
+    getActiveAudio()?.setSpeechDucking?.(false);
+    restorePoseIfSpeaking();
+  }
+
+  function abortPendingRequest() {
+    if (activeAbortController) {
+      try { activeAbortController.abort(); } catch { /* ignore */ }
+      activeAbortController = null;
+    }
+  }
+
+  function skip() {
+    activeRequestId += 1;
+    abortPendingRequest();
+    lastSkippedClipKey = currentClipKey || activeClipKey || '';
+    stopSpeaking();
+  }
+
+  function finishSpeech(token) {
+    if (token !== undefined && token !== speechToken) return;
+    speaking = false;
+    activeClipKey = '';
+    activeLine = '';
+    activeAudioEl = null;
+    getActiveAudio()?.setSpeechDucking?.(false);
+    restorePoseIfSpeaking();
+  }
+
+  function speakWithBrowserFallback(line, clipKey, token) {
+    if (token !== speechToken || destroyed || voiceMuted) return false;
     if (!allowBrowserSpeech || !hasSpeech()) {
       lastVoiceStatus = 'text-only';
       return false;
@@ -314,17 +403,24 @@ export function createSantaStoryteller(options = {}) {
       utter.pitch = 0.92;
       utter.volume = voiceVolume;
       utter.onstart = () => {
+        if (token !== speechToken || destroyed || voiceMuted) return;
         speaking = true;
+        activeClipKey = clipKey;
+        activeLine = line;
         lastVoiceStatus = 'browser-fallback';
         getActiveAudio()?.setSpeechDucking?.(true);
       };
-      utter.onend = finishSpeech;
-      utter.onerror = finishSpeech;
-      window.speechSynthesis.speak(utter);
+      utter.onend = () => finishSpeech(token);
+      utter.onerror = () => finishSpeech(token);
+      speaking = true;
+      activeClipKey = clipKey;
+      activeLine = line;
       lastVoiceStatus = 'browser-fallback';
+      getActiveAudio()?.setSpeechDucking?.(true);
+      window.speechSynthesis.speak(utter);
       return true;
     } catch {
-      finishSpeech();
+      finishSpeech(token);
       lastVoiceStatus = 'text-only';
       return false;
     }
@@ -333,54 +429,91 @@ export function createSantaStoryteller(options = {}) {
   /**
    * Speak Santa's line using pre-recorded natural voice assets first.
    * Falls back to optional browser speech ONLY if the player opted in.
+   * Guarantees at most one voice plays at a time and stale callbacks are ignored.
    */
-  function speak(text, clipKeyOverride) {
+  function speak(text, clipKeyOverride, speakOptions = {}) {
     const line = String(text ?? currentLine ?? '').trim();
     const clipKey = clipKeyOverride || currentClipKey;
+    const force = Boolean(speakOptions?.force);
     if (!line || voiceMuted || destroyed) return false;
+    if (!force && clipKey && clipKey === lastSkippedClipKey) return false;
+    if (!force && speaking && activeClipKey === clipKey && activeLine === line) {
+      return true;
+    }
+
+    if (force) {
+      lastSkippedClipKey = '';
+    }
+
     stopSpeaking();
+    const token = speechToken;
 
     const fileName = voiceManifest?.[clipKey];
     if (fileName && hasHtmlAudio() && !missingClipKeys.has(clipKey)) {
+      let fallbackAttempted = false;
+      const handleAudioFailure = (err) => {
+        if (token !== speechToken || destroyed || fallbackAttempted) return;
+        fallbackAttempted = true;
+        const failedEl = activeAudioEl;
+        activeAudioEl = null;
+        if (failedEl) releaseAudioElement(failedEl);
+
+        if (err?.name === 'NotAllowedError') {
+          speaking = false;
+          activeClipKey = '';
+          activeLine = '';
+          getActiveAudio()?.setSpeechDucking?.(false);
+          queueAutoSpeakOnGesture(line, clipKey);
+          return;
+        }
+
+        missingClipKeys.add(clipKey);
+        if (!speakWithBrowserFallback(line, clipKey, token)) {
+          finishSpeech(token);
+        }
+      };
+
       try {
         const url = `${voiceBaseUrl}${fileName}`;
         const el = new Audio(url);
         el.volume = voiceVolume;
         el.preload = 'auto';
         activeAudioEl = el;
+        activeClipKey = clipKey;
+        activeLine = line;
+        speaking = true;
+        lastVoiceStatus = 'recorded';
+        getActiveAudio()?.setSpeechDucking?.(true);
+
         el.onplay = () => {
+          if (token !== speechToken || destroyed || voiceMuted) {
+            releaseAudioElement(el);
+            return;
+          }
           speaking = true;
+          activeClipKey = clipKey;
+          activeLine = line;
           lastVoiceStatus = 'recorded';
           getActiveAudio()?.setSpeechDucking?.(true);
         };
         el.onended = () => {
-          activeAudioEl = null;
-          finishSpeech();
+          if (token !== speechToken || destroyed) return;
+          finishSpeech(token);
         };
-        el.onerror = () => {
-          missingClipKeys.add(clipKey);
-          activeAudioEl = null;
-          if (!speakWithBrowserFallback(line)) {
-            finishSpeech();
-          }
-        };
+        el.onerror = () => handleAudioFailure({ name: 'MediaError' });
+
         const p = el.play();
         if (p && typeof p.catch === 'function') {
-          p.catch(() => {
-            // Autoplay blocked or missing file — remember & fall back gracefully.
-            activeAudioEl = null;
-            if (!speakWithBrowserFallback(line)) {
-              finishSpeech();
-            }
-          });
+          p.catch((err) => handleAudioFailure(err));
         }
         return true;
-      } catch {
-        missingClipKeys.add(clipKey);
+      } catch (err) {
+        handleAudioFailure(err);
+        return speaking;
       }
     }
 
-    return speakWithBrowserFallback(line);
+    return speakWithBrowserFallback(line, clipKey, token);
   }
 
   function setVoiceMuted(muted) {
@@ -430,7 +563,8 @@ export function createSantaStoryteller(options = {}) {
     };
   }
 
-  async function requestDialogue(context, onUpdate) {
+  async function requestDialogue(context, onUpdate, requestOptions = {}) {
+    abortPendingRequest();
     const reqId = ++activeRequestId;
     const type = context.type || 'intro';
     const key = type === 'title'
@@ -441,14 +575,23 @@ export function createSantaStoryteller(options = {}) {
     const progressTag = context.progressTag || '';
     const clipKey = progressTag ? `${type}:${key}:${progressTag}` : `${type}:${key}`;
     const cacheKey = clipKey;
+    const force = Boolean(requestOptions?.force);
+
+    if (!force && clipKey && clipKey === lastSkippedClipKey) {
+      return { text: currentLine, source: currentSource, type, clipKey, cacheKey, skipped: true };
+    }
+
+    if (force || clipKey !== lastSkippedClipKey) {
+      lastSkippedClipKey = '';
+    }
 
     currentClipKey = clipKey;
 
     if (cache.has(cacheKey)) {
-      const cached = cache.get(cacheKey);
+      const cached = { ...cache.get(cacheKey), isUpdate: false };
       currentLine = cached.text;
       currentSource = cached.source;
-      if (typeof onUpdate === 'function') onUpdate(cached);
+      if (typeof onUpdate === 'function' && reqId === activeRequestId && !destroyed) onUpdate(cached);
       return cached;
     }
 
@@ -458,17 +601,18 @@ export function createSantaStoryteller(options = {}) {
       type,
       progressTag,
     });
-    const fallbackResult = { text: fallbackText, source: 'script', type, clipKey, cacheKey };
+    const fallbackResult = { text: fallbackText, source: 'script', type, clipKey, cacheKey, isUpdate: false };
     currentLine = fallbackText;
     currentSource = 'script';
-    if (typeof onUpdate === 'function') onUpdate(fallbackResult);
+    if (typeof onUpdate === 'function' && reqId === activeRequestId && !destroyed) onUpdate(fallbackResult);
 
     if (!endpoint || !fetchImpl || destroyed) {
-      cache.set(cacheKey, fallbackResult);
+      cache.set(cacheKey, { text: fallbackText, source: 'script', type, clipKey, cacheKey });
       return fallbackResult;
     }
 
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    activeAbortController = controller;
     const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
 
     try {
@@ -482,12 +626,13 @@ export function createSantaStoryteller(options = {}) {
       const data = await resp.json();
       const aiText = sanitizeAiLine(data?.text || data?.dialogue || data?.message);
       if (!aiText) {
-        cache.set(cacheKey, fallbackResult);
+        cache.set(cacheKey, { text: fallbackText, source: 'script', type, clipKey, cacheKey });
         return fallbackResult;
       }
 
-      const aiResult = { text: aiText, source: 'ai', type, clipKey, cacheKey };
-      cache.set(cacheKey, aiResult);
+      const aiStored = { text: aiText, source: 'ai', type, clipKey, cacheKey };
+      cache.set(cacheKey, aiStored);
+      const aiResult = { ...aiStored, isUpdate: true };
       if (reqId === activeRequestId && !destroyed) {
         currentLine = aiText;
         currentSource = 'ai';
@@ -495,10 +640,13 @@ export function createSantaStoryteller(options = {}) {
       }
       return aiResult;
     } catch {
-      cache.set(cacheKey, fallbackResult);
+      if (reqId === activeRequestId && !destroyed) {
+        cache.set(cacheKey, { text: fallbackText, source: 'script', type, clipKey, cacheKey });
+      }
       return fallbackResult;
     } finally {
       if (timer) clearTimeout(timer);
+      if (activeAbortController === controller) activeAbortController = null;
     }
   }
 
@@ -506,8 +654,10 @@ export function createSantaStoryteller(options = {}) {
     getFallbackDialogue,
     requestDialogue,
     speak,
-    replay: () => speak(currentLine, currentClipKey),
+    replay: () => speak(currentLine, currentClipKey, { force: true }),
+    skip,
     stopSpeaking,
+    wasSkipped: () => Boolean(lastSkippedClipKey && lastSkippedClipKey === currentClipKey),
     setVoiceMuted,
     isVoiceMuted: () => voiceMuted,
     toggleVoice() { setVoiceMuted(!voiceMuted); return voiceMuted; },
@@ -518,6 +668,7 @@ export function createSantaStoryteller(options = {}) {
     getVoiceStatus: () => lastVoiceStatus,
     isSpeaking: () => speaking,
     getCurrentLine: () => currentLine,
+    getCurrentClipKey: () => currentClipKey,
     getCurrentSource: () => currentSource,
     hasAiEndpoint: () => Boolean(endpoint),
     hasSpeechSupport: hasSpeech,
@@ -525,6 +676,8 @@ export function createSantaStoryteller(options = {}) {
     destroy() {
       destroyed = true;
       activeRequestId++;
+      abortPendingRequest();
+      detachUnlockListener();
       stopSpeaking();
       cache.clear();
     },
