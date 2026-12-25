@@ -950,8 +950,10 @@ export function createGameUI(root, options = {}) {
 
     if (!modalView) {
       startWelcomeBubbleOnce();
+    } else {
+      hideWelcomeBubbleImmediately();
     }
-    const bubbleVisible = welcomeBubbleState === 'showing' || welcomeBubbleState === 'fading';
+    const bubbleVisible = !modalView && (welcomeBubbleState === 'showing' || welcomeBubbleState === 'fading');
     const bubbleClasses = [
       'eoc-santa-welcome-bubble',
       bubbleVisible ? 'is-visible' : '',
@@ -1654,11 +1656,13 @@ export function createGameUI(root, options = {}) {
         callbacks.onSelectLevel(savedProgress.levelIndex ?? 0);
         break;
       case 'ask-restart-game':
+        hideWelcomeBubbleImmediately();
         modalView = 'confirmRestart';
         renderHud();
         renderOverlay();
         break;
       case 'confirm-restart-game':
+        hideWelcomeBubbleImmediately();
         clearSavedProgress();
         savedProgress = null;
         lastSantaLevelIntro = -1;
@@ -1682,16 +1686,19 @@ export function createGameUI(root, options = {}) {
         callbacks.onPlay();
         break;
       case 'open-levels':
+        hideWelcomeBubbleImmediately();
         modalView = 'levelSelect';
         renderHud();
         renderOverlay();
         break;
       case 'open-instructions':
+        hideWelcomeBubbleImmediately();
         modalView = 'instructions';
         renderHud();
         renderOverlay();
         break;
       case 'open-audio':
+        hideWelcomeBubbleImmediately();
         modalView = 'audio';
         renderHud();
         renderOverlay();

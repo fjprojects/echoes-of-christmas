@@ -1221,15 +1221,15 @@ html[data-reduced-motion='true'] *::after {
   transform: translateY(0) scale(0.975);
 }
 
-/* Floating Santa welcome speech bubble on landing page */
+/* Floating Santa welcome speech bubble on landing page (aligned beside Santa) */
 .eoc-santa-welcome-bubble {
   position: fixed;
-  right: clamp(22px, 14vw, 240px);
-  bottom: clamp(148px, 31vh, 270px);
+  left: clamp(488px, calc(68vw - min(60vh, 34vw) * 0.68 - 10px), calc(100vw - 270px));
+  bottom: calc(20vh + 64px);
   max-width: 248px;
   padding: 11px 15px 12px;
   border-radius: 18px 18px 18px 6px;
-  background: linear-gradient(180deg, rgba(16, 30, 58, 0.86), rgba(9, 19, 40, 0.90));
+  background: linear-gradient(180deg, rgba(16, 30, 58, 0.88), rgba(9, 19, 40, 0.92));
   border: 1px solid rgba(255, 224, 142, 0.56);
   box-shadow: 0 14px 34px rgba(2, 8, 22, 0.52), 0 0 26px rgba(246, 201, 99, 0.22);
   backdrop-filter: blur(14px);
@@ -1237,8 +1237,20 @@ html[data-reduced-motion='true'] *::after {
   pointer-events: none;
   opacity: 0;
   transform: translateY(10px) scale(0.92);
-  transition: opacity 420ms ease, transform 420ms cubic-bezier(0.22, 1, 0.36, 1);
   z-index: 25;
+}
+
+.eoc-santa-welcome-bubble::after {
+  content: '';
+  position: absolute;
+  left: 16px;
+  bottom: -7px;
+  width: 12px;
+  height: 12px;
+  background: rgba(9, 19, 40, 0.92);
+  border-right: 1px solid rgba(255, 224, 142, 0.56);
+  border-bottom: 1px solid rgba(255, 224, 142, 0.56);
+  transform: rotate(45deg);
 }
 
 .eoc-santa-welcome-bubble[hidden] {
@@ -1248,12 +1260,29 @@ html[data-reduced-motion='true'] *::after {
 .eoc-santa-welcome-bubble.is-visible {
   opacity: 1;
   transform: translateY(0) scale(1);
+  animation: eoc-welcome-pop-in 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .eoc-santa-welcome-bubble.is-fading {
+  animation: none;
   opacity: 0;
   transform: translateY(-6px) scale(0.96);
   transition: opacity 540ms ease, transform 540ms ease;
+}
+
+@keyframes eoc-welcome-pop-in {
+  0% {
+    opacity: 0;
+    transform: translateY(12px) scale(0.88);
+  }
+  70% {
+    opacity: 1;
+    transform: translateY(-2px) scale(1.02);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
 }
 
 .eoc-welcome-speaker {
@@ -1407,16 +1436,24 @@ html[data-reduced-motion='true'] *::after {
     right: auto;
     top: 66px;
     bottom: auto;
-    transform: translate(-50%, 6px) scale(0.94);
+    transform: translate(-50%, 0) scale(1);
     border-radius: 18px;
     text-align: center;
     max-width: min(290px, calc(100vw - 32px));
   }
+  .eoc-santa-welcome-bubble::after {
+    display: none;
+  }
   .eoc-santa-welcome-bubble.is-visible {
-    transform: translate(-50%, 0) scale(1);
+    animation: eoc-welcome-pop-in-mobile 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
   }
   .eoc-santa-welcome-bubble.is-fading {
+    animation: none;
     transform: translate(-50%, -6px) scale(0.96);
+  }
+  @keyframes eoc-welcome-pop-in-mobile {
+    0% { opacity: 0; transform: translate(-50%, 8px) scale(0.9); }
+    100% { opacity: 1; transform: translate(-50%, 0) scale(1); }
   }
   .eoc-dash-title {
     text-align: center;
