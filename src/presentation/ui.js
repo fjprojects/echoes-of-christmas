@@ -763,8 +763,12 @@ export function createGameUI(root, options = {}) {
   }
 
   function buildAudioToggleRow() {
-    const musicOn = !musicMuted;
-    const sfxOn = !sfxMuted;
+    const active = getActiveAudio();
+    const isMusicMuted = active?.isMusicMuted ? active.isMusicMuted() : musicMuted;
+    const isSfxMuted = active?.isSfxMuted ? active.isSfxMuted() : sfxMuted;
+    const isMasterMuted = active?.isMuted ? active.isMuted() : muted;
+    const musicOn = !isMasterMuted && !isMusicMuted;
+    const sfxOn = !isMasterMuted && !isSfxMuted;
     const voiceOn = !santa.isVoiceMuted();
     return `
       <div class="eoc-audio-row" role="group" aria-label="Audio settings">
@@ -826,8 +830,11 @@ export function createGameUI(root, options = {}) {
 
   function buildAudioSettingsOverlay() {
     const active = getActiveAudio();
-    const musicOn = !musicMuted;
-    const sfxOn = !sfxMuted;
+    const isMusicMuted = active?.isMusicMuted ? active.isMusicMuted() : musicMuted;
+    const isSfxMuted = active?.isSfxMuted ? active.isSfxMuted() : sfxMuted;
+    const isMasterMuted = active?.isMuted ? active.isMuted() : muted;
+    const musicOn = !isMasterMuted && !isMusicMuted;
+    const sfxOn = !isMasterMuted && !isSfxMuted;
     const voiceOn = !santa.isVoiceMuted();
     const musicPct = Math.round((active?.getMusicVolume?.() ?? 0.65) * 100);
     const sfxPct = Math.round((active?.getSfxVolume?.() ?? 0.85) * 100);
@@ -1531,6 +1538,10 @@ export function createGameUI(root, options = {}) {
       if (nextTurn === 0 && prevTurn > 0) {
         trackedRewinds += 1;
         trackedAttempts += 1;
+        if (nextProg === 0) {
+          lastSantaMelodyStage = 0;
+          lastSantaGateOpen = false;
+        }
       }
       const nextPosKey = state.player ? `${state.player.x},${state.player.y}` : '';
       if (nextTurn > prevTurn && state.player) {
@@ -1908,7 +1919,13 @@ export function createGameUI(root, options = {}) {
     if (actionEl.classList.contains('eoc-backdrop') && e.target !== actionEl) return;
 
     const action = actionEl.getAttribute('data-action');
-    getActiveAudio()?.unlock?.();
+    const activeForUnlock = getActiveAudio();
+    const turningMusicOff = action === 'toggle-music'
+      && !(activeForUnlock?.isMuted ? activeForUnlock.isMuted() : muted)
+      && !(activeForUnlock?.isMusicMuted ? activeForUnlock.isMusicMuted() : musicMuted);
+    if (!turningMusicOff) {
+      activeForUnlock?.unlock?.();
+    }
     callbacks.onUiSound('uiClick');
 
     switch (action) {
@@ -2025,15 +2042,22 @@ export function createGameUI(root, options = {}) {
         callbacks.onMuteToggle(muted);
         break;
       case 'toggle-music': {
-        musicMuted = !musicMuted;
         const active = getActiveAudio();
-        if (active) {
-          active.unlock();
-          if (muted && !musicMuted) {
+        const curMuted = active?.isMuted ? active.isMuted() : muted;
+        const curMusicMuted = active?.isMusicMuted ? active.isMusicMuted() : musicMuted;
+        const currentlyOn = !curMuted && !curMusicMuted;
+        if (currentlyOn) {
+          musicMuted = true;
+          active?.setMusicMuted(true);
+        } else {
+          musicMuted = false;
+          if (curMuted) {
             muted = false;
+            active?.setMuted(false);
             callbacks.onMuteToggle(false);
           }
-          active.setMusicMuted(musicMuted);
+          active?.unlock?.();
+          active?.setMusicMuted(false);
         }
         callbacks.onMusicToggle(musicMuted);
         updateMuteButton();
@@ -2242,7 +2266,9 @@ export function createGameUI(root, options = {}) {
     setMuted(value) {
       muted = !!value;
       updateMuteButton();
-      if (state.screen === 'title') renderOverlay();
+      if (state.screen === 'title' || state.screen === 'paused' || modalView === 'audio') {
+        renderOverlay();
+      }
     },
     openModal(name) {
       modalView = name === 'levelSelect' || name === 'instructions' ? name : null;

@@ -55,10 +55,11 @@ function saveNumber(key, value) {
   try { window.localStorage?.setItem(key, clamped); } catch { /* ignore */ }
 }
 
+const GLOBAL_AUDIO_KEY = '__ECHOES_ACTIVE_AUDIO__';
 let activeAudioInstance = null;
 
 export function getActiveAudio() {
-  return activeAudioInstance;
+  return activeAudioInstance || (typeof globalThis !== 'undefined' ? globalThis[GLOBAL_AUDIO_KEY] || null : null);
 }
 
 const BELL_FREQUENCIES = Object.freeze({
@@ -72,7 +73,16 @@ const BELL_FREQUENCIES = Object.freeze({
 });
 
 export function createAudio(options = {}) {
+  // Ensure only one background music controller can ever stay alive (e.g. HMR or remount).
+  const previous = getActiveAudio();
+  if (previous && typeof previous.destroy === 'function') {
+    try { previous.destroy(); } catch { /* ignore */ }
+  }
+
   const musicUrl = options.musicUrl || BACKGROUND_MUSIC_URL;
+  const fadeDurationMs = Number.isFinite(Number(options.fadeMs))
+    ? Math.max(0, Number(options.fadeMs))
+    : 180;
 
   // Web Audio graph strictly for independent Sound Effects + warm hall reverb
   let ctx = null;
@@ -86,6 +96,8 @@ export function createAudio(options = {}) {
   let bgmEl = null;
   let fadeTimer = null;
   let currentFadeTarget = null;
+  let currentFadePauseAtZero = false;
+  let bgmPlayToken = 0;
   let duckTimer = null;
   let musicWanted = false;
   let userUnlocked = false;
@@ -139,10 +151,30 @@ export function createAudio(options = {}) {
     }
   }
 
+  function stopAndSilenceBgm() {
+    bgmPlayToken += 1;
+    if (fadeTimer) {
+      window.clearInterval(fadeTimer);
+      fadeTimer = null;
+    }
+    currentFadeTarget = null;
+    currentFadePauseAtZero = false;
+    if (bgmEl) {
+      try { bgmEl.volume = 0; } catch { /* ignore read-only volume */ }
+      try { bgmEl.muted = true; } catch { /* ignore */ }
+      try { bgmEl.pause(); } catch { /* ignore */ }
+    }
+  }
+
   function fadeBgmTo(targetVol, pauseAtZero = false) {
     if (!bgmEl) return;
     const clampedTarget = Math.max(0, Math.min(1, targetVol));
-    if (fadeTimer && currentFadeTarget !== null && Math.abs(currentFadeTarget - clampedTarget) < 0.005) {
+    if (
+      fadeTimer
+      && currentFadeTarget !== null
+      && Math.abs(currentFadeTarget - clampedTarget) < 0.005
+      && (!pauseAtZero || currentFadePauseAtZero)
+    ) {
       return;
     }
     if (fadeTimer) {
@@ -150,19 +182,43 @@ export function createAudio(options = {}) {
       fadeTimer = null;
     }
 
+    if (pauseAtZero && clampedTarget === 0 && fadeDurationMs === 0) {
+      stopAndSilenceBgm();
+      return;
+    }
+
     if (Math.abs(bgmEl.volume - clampedTarget) < 0.015) {
-      bgmEl.volume = clampedTarget;
-      currentFadeTarget = null;
       if (pauseAtZero && clampedTarget === 0) {
-        try { bgmEl.pause(); } catch { /* ignore */ }
+        stopAndSilenceBgm();
+      } else {
+        try { bgmEl.volume = clampedTarget; } catch { /* ignore */ }
+        currentFadeTarget = null;
+        currentFadePauseAtZero = false;
       }
       return;
     }
 
+    // Detect read-only volume (e.g. iOS Safari) so Music Off pauses right away.
+    const startVol = Number.isFinite(bgmEl.volume) ? bgmEl.volume : clampedTarget;
+    if (pauseAtZero && clampedTarget === 0) {
+      try {
+        const probe = Math.max(0, startVol - 0.02);
+        bgmEl.volume = probe;
+        if (Math.abs(bgmEl.volume - startVol) < 0.005) {
+          stopAndSilenceBgm();
+          return;
+        }
+        bgmEl.volume = startVol;
+      } catch {
+        stopAndSilenceBgm();
+        return;
+      }
+    }
+
     currentFadeTarget = clampedTarget;
+    currentFadePauseAtZero = Boolean(pauseAtZero && clampedTarget === 0);
     const stepMs = 30;
-    const steps = 10;
-    const startVol = bgmEl.volume;
+    const steps = Math.max(1, Math.round(fadeDurationMs / stepMs));
     let tick = 0;
 
     fadeTimer = window.setInterval(() => {
@@ -170,41 +226,58 @@ export function createAudio(options = {}) {
         if (fadeTimer) window.clearInterval(fadeTimer);
         fadeTimer = null;
         currentFadeTarget = null;
+        currentFadePauseAtZero = false;
         return;
       }
       tick += 1;
       const t = Math.min(1, tick / steps);
-      bgmEl.volume = Math.max(0, Math.min(1, startVol + (clampedTarget - startVol) * t));
+      try {
+        bgmEl.volume = Math.max(0, Math.min(1, startVol + (clampedTarget - startVol) * t));
+      } catch { /* ignore read-only volume */ }
       if (t >= 1) {
         window.clearInterval(fadeTimer);
         fadeTimer = null;
+        const shouldPause = currentFadePauseAtZero;
         currentFadeTarget = null;
-        if (pauseAtZero && clampedTarget === 0) {
-          try { bgmEl.pause(); } catch { /* ignore */ }
+        currentFadePauseAtZero = false;
+        if (shouldPause) {
+          stopAndSilenceBgm();
         }
       }
     }, stepMs);
   }
 
   function syncBgmPlayback() {
-    if (destroyed || !musicWanted || !userUnlocked) return;
-    if (typeof document !== 'undefined' && document.hidden) return;
-    const shouldMute = muted || musicMuted;
-    if (shouldMute) {
-      if (bgmEl && !bgmEl.paused) {
-        fadeBgmTo(0, true);
+    const shouldStop = destroyed || !musicWanted || muted || musicMuted;
+    if (shouldStop) {
+      bgmPlayToken += 1;
+      if (bgmEl) {
+        if (!bgmEl.paused) {
+          fadeBgmTo(0, true);
+        } else {
+          stopAndSilenceBgm();
+        }
       }
       return;
     }
 
+    if (!userUnlocked) return;
+    if (typeof document !== 'undefined' && document.hidden) return;
+
     const el = ensureBgmElement();
     if (!el) return;
+    try { el.muted = false; } catch { /* ignore */ }
     const target = computeMusicTargetVolume();
     if (el.paused) {
+      const token = ++bgmPlayToken;
       try {
         const p = el.play();
-        if (p && typeof p.catch === 'function') {
-          p.catch(() => {
+        if (p && typeof p.then === 'function') {
+          p.then(() => {
+            if (token !== bgmPlayToken || destroyed || !musicWanted || muted || musicMuted) {
+              stopAndSilenceBgm();
+            }
+          }).catch(() => {
             // Browser blocked autoplay; will retry cleanly on next user gesture.
           });
         }
@@ -416,8 +489,10 @@ export function createAudio(options = {}) {
 
   function stopAmbient() {
     musicWanted = false;
-    if (bgmEl && !bgmEl.paused) {
-      fadeBgmTo(0, true);
+    bgmPlayToken += 1;
+    if (bgmEl) {
+      if (!bgmEl.paused) fadeBgmTo(0, true);
+      else stopAndSilenceBgm();
     }
   }
 
@@ -686,7 +761,9 @@ export function createAudio(options = {}) {
       musicWanted = false;
       speechDucking = false;
       musicTempDuck = false;
+      bgmPlayToken += 1;
       currentFadeTarget = null;
+      currentFadePauseAtZero = false;
       if (fadeTimer) { window.clearInterval(fadeTimer); fadeTimer = null; }
       if (duckTimer) { window.clearTimeout(duckTimer); duckTimer = null; }
       window.removeEventListener('pointerdown', onFirstGesture);
@@ -697,6 +774,8 @@ export function createAudio(options = {}) {
       window.removeEventListener('pagehide', onPageHide);
       if (bgmEl) {
         try {
+          bgmEl.muted = true;
+          bgmEl.volume = 0;
           bgmEl.pause();
           bgmEl.src = '';
         } catch { /* ignore */ }
@@ -704,6 +783,9 @@ export function createAudio(options = {}) {
       }
       if (activeAudioInstance === controller) {
         activeAudioInstance = null;
+      }
+      if (typeof globalThis !== 'undefined' && globalThis[GLOBAL_AUDIO_KEY] === controller) {
+        globalThis[GLOBAL_AUDIO_KEY] = null;
       }
       if (ctx) {
         ctx.close().catch(() => {});
@@ -717,5 +799,8 @@ export function createAudio(options = {}) {
   };
 
   activeAudioInstance = controller;
+  if (typeof globalThis !== 'undefined') {
+    globalThis[GLOBAL_AUDIO_KEY] = controller;
+  }
   return controller;
 }
