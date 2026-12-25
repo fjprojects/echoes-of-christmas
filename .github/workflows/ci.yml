@@ -1,0 +1,40 @@
+name: Echoes of Christmas CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: node --check src/main.js src/presentation/art.js src/presentation/audio.js src/presentation/buildInfo.js src/presentation/effects.js src/presentation/renderer.js src/presentation/santa.js src/presentation/ui.js src/presentation/api.js
+      - run: npm test
+      - run: npm run build
+
+  backend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install --upgrade pip
+      - run: pip install -r requirements.txt
+      - run: ruff check .
+      - run: bandit -r apps config mcp_server.py -c pyproject.toml
+      - run: pip-audit -r requirements.txt || true
+      - run: python manage.py check
+      - run: python manage.py makemigrations --check --dry-run
+      - run: python manage.py test

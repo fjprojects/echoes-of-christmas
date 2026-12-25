@@ -1,0 +1,149 @@
+openapi: 3.1.0
+info:
+  title: Echoes of Christmas API
+  version: 1.0.0
+  description: >
+    Backend API for Echoes of Christmas providing anonymous game sessions,
+    server-validated progress tracking, read-only tool-calling AI Santa companion,
+    adaptive hints, cached TTS synthesis, and health/analytics endpoints.
+servers:
+  - url: http://localhost:8000
+    description: Local development server
+paths:
+  /api/health/:
+    get:
+      summary: Service health check
+      responses:
+        '200':
+          description: Database, cache, and AI status
+  /api/analytics/summary/:
+    get:
+      summary: Anonymous campaign analytics summary
+      responses:
+        '200':
+          description: Aggregate counts and per-level averages
+  /api/sessions/:
+    post:
+      summary: Create an anonymous game session
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                guidance_mode:
+                  type: string
+                  enum: [normal, extra, beginner]
+      responses:
+        '201':
+          description: Session created
+  /api/sessions/{session_id}/:
+    get:
+      summary: Fetch session, progress, stats, and completions
+      parameters:
+        - name: session_id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Session payload }
+    patch:
+      summary: Update session guidance mode
+      parameters:
+        - name: session_id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Updated session }
+  /api/sessions/{session_id}/progress/:
+    get:
+      summary: Read current player progress
+      parameters:
+        - name: session_id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Current progress }
+    put:
+      summary: Update current player progress
+      parameters:
+        - name: session_id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Updated progress }
+  /api/sessions/{session_id}/complete/:
+    post:
+      summary: Record a validated level completion
+      parameters:
+        - name: session_id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '201': { description: Completion recorded }
+        '400': { description: Invalid or impossible turn count }
+  /api/sessions/{session_id}/events/:
+    get:
+      summary: List recent session events
+      parameters:
+        - name: session_id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Recent events }
+    post:
+      summary: Record a gameplay event
+      parameters:
+        - name: session_id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '201': { description: Event recorded }
+  /api/sessions/{session_id}/stats/:
+    get:
+      summary: Read session statistics
+      parameters:
+        - name: session_id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Statistics payload }
+  /api/santa/dialogue/:
+    post:
+      summary: Generate or fetch cached Santa dialogue
+      responses:
+        '200': { description: Structured Santa reply }
+  /api/santa/hint/:
+    post:
+      summary: Request an adaptive contextual hint from Santa
+      responses:
+        '200': { description: Structured adaptive hint }
+  /api/santa/ask/:
+    post:
+      summary: Ask Santa a question about the current level
+      responses:
+        '200': { description: Tool-grounded Santa answer }
+  /api/santa/voice/:
+    post:
+      summary: Generate or return cached Santa MP3 speech
+      responses:
+        '200': { description: audio/mpeg stream }
+        '503': { description: TTS provider credentials not configured }
+  /api/santa/conversations/{session_id}/:
+    get:
+      summary: Fetch Santa conversation history for a session
+      parameters:
+        - name: session_id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Conversation history }

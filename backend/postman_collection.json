@@ -1,0 +1,66 @@
+{
+  "info": {
+    "name": "Echoes of Christmas API",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Exportable Postman collection for the Echoes of Christmas Django backend."
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:8000" },
+    { "key": "sessionId", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "Health Check",
+      "request": { "method": "GET", "url": "{{baseUrl}}/api/health/" }
+    },
+    {
+      "name": "Create Anonymous Session",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": { "mode": "raw", "raw": "{\n  \"guidance_mode\": \"normal\"\n}" },
+        "url": "{{baseUrl}}/api/sessions/"
+      }
+    },
+    {
+      "name": "Ask Santa",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"level_id\": \"echo-choir\",\n  \"question\": \"Why won't the gate open?\",\n  \"guidance_mode\": \"normal\",\n  \"progress\": {\n    \"turn\": 5,\n    \"echo_count\": 0,\n    \"melody_progress\": 1,\n    \"mistakes\": 2\n  }\n}"
+        },
+        "url": "{{baseUrl}}/api/santa/ask/"
+      }
+    },
+    {
+      "name": "Get Adaptive Hint",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"level_id\": \"two-hands\",\n  \"guidance_mode\": \"normal\",\n  \"progress\": { \"echo_count\": 1, \"mistakes\": 3, \"rewinds\": 2 }\n}"
+        },
+        "url": "{{baseUrl}}/api/santa/hint/"
+      }
+    },
+    {
+      "name": "Generate Santa Voice",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"text\": \"Walk onto plate A and press R to leave your echo behind!\",\n  \"mood\": \"warm\"\n}"
+        },
+        "url": "{{baseUrl}}/api/santa/voice/"
+      }
+    },
+    {
+      "name": "Analytics Summary",
+      "request": { "method": "GET", "url": "{{baseUrl}}/api/analytics/summary/" }
+    }
+  ]
+}

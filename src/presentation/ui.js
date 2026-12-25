@@ -9,6 +9,7 @@
  */
 
 import { getActiveAudio } from './audio.js';
+import { createBackendClient } from './api.js';
 import { createSantaStoryteller, getSantaPose, setSantaPose } from './santa.js';
 import {
   BUILD_ID,
@@ -259,6 +260,7 @@ export function createGameUI(root, options = {}) {
     aiEndpoint: options.santaApiUrl,
     voiceMuted: options.voiceMuted,
   });
+  const backend = options.backendClient || createBackendClient({ baseUrl: options.apiBaseUrl });
 
   const autoAnimateFn = options.autoAnimate
     || (typeof globalThis !== 'undefined' ? globalThis.__ECHOES_AUTO_ANIMATE__ : null);
@@ -331,6 +333,12 @@ export function createGameUI(root, options = {}) {
   let welcomeBubbleState = 'hidden'; // 'hidden' | 'showing' | 'fading'
   let welcomeFadeTimer = null;
   let welcomeHideTimer = null;
+  let santaChatOpen = false;
+  let santaGuidanceMode = 'normal';
+  let santaChatMessages = []; // { role: 'player' | 'santa', text: string }
+  let santaChatPending = false;
+  let santaMicActive = false;
+  let activeRecognition = null;
   let lastSantaLevelIntro = -1;
   let lastSantaEchoMilestone = 0;
   let lastSantaGateOpen = false;
@@ -371,6 +379,7 @@ export function createGameUI(root, options = {}) {
         </div>
 
         <div class="eoc-hud-actions">
+          <button type="button" class="eoc-icon-btn" data-action="toggle-santa-chat" aria-label="Ask Santa" title="Ask Santa">${ICONS.santa}</button>
           <button type="button" class="eoc-icon-btn" data-action="hint" aria-label="Show or hide hint" title="Hint (H)">${ICONS.help}</button>
           <button type="button" class="eoc-icon-btn" data-action="mute" aria-label="Toggle sound" aria-pressed="false" title="Mute (M)">${ICONS.soundOn}</button>
           <button type="button" class="eoc-icon-btn" data-action="pause" aria-label="Pause game" title="Pause (Esc)">${ICONS.pause}</button>
@@ -1225,9 +1234,169 @@ export function createGameUI(root, options = {}) {
     `;
   }
 
+  function buildSantaChatOverlay() {
+    const hasSpeechInput = typeof window !== 'undefined'
+      && Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
+    const msgsHtml = santaChatMessages.length === 0
+      ? '<p class="eoc-chat-empty">Ask Santa anything about this puzzle — like “Why won’t the gate open?” or “What bell comes next?”</p>'
+      : santaChatMessages.map((m) => `
+          <div class="eoc-chat-msg is-${escapeHtml(m.role)}">
+            <strong>${m.role === 'player' ? 'You' : 'Santa'}</strong>
+            <p>${escapeHtml(m.text)}</p>
+          </div>
+        `).join('');
+
+    return `
+      <div class="eoc-backdrop" data-action="close-santa-chat">
+        <div class="eoc-dialog eoc-dialog-wide eoc-santa-chat-dialog" role="dialog" aria-modal="true" aria-labelledby="eoc-chat-heading">
+          <div class="eoc-dialog-header">
+            <div>
+              <p class="eoc-kicker">AI Companion</p>
+              <h2 id="eoc-chat-heading">Ask Santa</h2>
+            </div>
+            <button type="button" class="eoc-icon-btn" data-action="close-santa-chat" aria-label="Close Ask Santa">✕</button>
+          </div>
+
+          <div class="eoc-guidance-row" role="group" aria-label="Hint guidance level">
+            <span class="eoc-stat-label">Hints:</span>
+            ${['normal', 'extra', 'beginner'].map((mode) => `
+              <button type="button" class="eoc-santa-btn ${santaGuidanceMode === mode ? 'is-active' : ''}" data-guidance-mode="${mode}" aria-pressed="${santaGuidanceMode === mode ? 'true' : 'false'}">
+                ${mode === 'normal' ? 'Normal' : (mode === 'extra' ? 'Extra' : 'Beginner')}
+              </button>
+            `).join('')}
+          </div>
+
+          <div class="eoc-chat-log" data-role="santa-chat-log" aria-live="polite">${msgsHtml}</div>
+
+          <form class="eoc-chat-form" data-role="santa-chat-form">
+            <input
+              type="text"
+              name="question"
+              maxlength="320"
+              placeholder="${santaChatPending ? 'Santa is thinking...' : 'Ask Santa a question...'}"
+              aria-label="Question for Santa"
+              ${santaChatPending ? 'disabled' : ''}
+            />
+            ${hasSpeechInput ? `
+              <button type="button" class="eoc-btn eoc-btn-ghost eoc-btn-sm ${santaMicActive ? 'is-on' : ''}" data-action="santa-mic" aria-pressed="${santaMicActive ? 'true' : 'false'}" title="Ask with your microphone">
+                ${santaMicActive ? 'Stop Mic' : 'Mic'}
+              </button>
+            ` : ''}
+            <button type="submit" class="eoc-btn eoc-btn-primary eoc-btn-sm" ${santaChatPending ? 'disabled' : ''}>
+              ${santaChatPending ? '...' : 'Ask'}
+            </button>
+          </form>
+        </div>
+      </div>
+    `;
+  }
+
+  function buildProgressForBackend() {
+    const platesActive = {};
+    for (const p of state.plates || []) platesActive[p.id] = Boolean(p.active);
+    const switchesLatched = {};
+    for (const sw of state.switches || []) switchesLatched[sw.id] = Boolean(sw.latched);
+    const gatesOpen = {};
+    for (const g of state.gates || []) gatesOpen[g.id] = Boolean(g.open);
+    return {
+      turn: Number(state.turn ?? 0),
+      echo_count: Array.isArray(state.echoes) ? state.echoes.length : 0,
+      melody_progress: Number(state.melodyProgress ?? 0),
+      gates_open: gatesOpen,
+      plates_active: platesActive,
+      switches_latched: switchesLatched,
+      player_position: state.player ? { x: state.player.x, y: state.player.y } : null,
+    };
+  }
+
+  async function submitSantaQuestion(rawQuestion) {
+    const question = String(rawQuestion || '').trim();
+    if (!question || santaChatPending) return;
+    santaChatMessages.push({ role: 'player', text: question });
+    santaChatPending = true;
+    renderOverlay();
+
+    const levelId = state.levelId || levels[state.levelIndex ?? 0]?.id || 'first-echo';
+    const progress = buildProgressForBackend();
+    const res = await backend.askSanta({
+      levelId,
+      question,
+      guidanceMode: santaGuidanceMode,
+      progress,
+    });
+
+    let replyText = '';
+    if (res.ok && res.data?.text) {
+      replyText = res.data.text;
+    } else {
+      const localHint = santa.getFallbackDialogue({
+        levelId,
+        levelIndex: state.levelIndex ?? 0,
+        type: /gate|open|bell|melody/i.test(question) ? 'hint' : 'intro',
+      });
+      replyText = localHint;
+    }
+
+    santaChatMessages.push({ role: 'santa', text: replyText });
+    santaChatPending = false;
+    santaText = replyText;
+    santaVisible = true;
+    setSantaPose('talking', 3200);
+    renderOverlay();
+    renderSantaCard();
+  }
+
+  function stopMicRecognition() {
+    santaMicActive = false;
+    if (activeRecognition) {
+      try { activeRecognition.stop(); } catch { /* ignore */ }
+      activeRecognition = null;
+    }
+  }
+
+  function toggleMicRecognition() {
+    if (santaMicActive) {
+      stopMicRecognition();
+      renderOverlay();
+      return;
+    }
+    const Rec = typeof window !== 'undefined' ? (window.SpeechRecognition || window.webkitSpeechRecognition) : null;
+    if (!Rec) return;
+    try {
+      const rec = new Rec();
+      rec.lang = 'en-US';
+      rec.interimResults = false;
+      rec.maxAlternatives = 1;
+      activeRecognition = rec;
+      santaMicActive = true;
+      renderOverlay();
+      rec.onresult = (event) => {
+        const transcript = event?.results?.[0]?.[0]?.transcript || '';
+        stopMicRecognition();
+        if (transcript) void submitSantaQuestion(transcript);
+        else renderOverlay();
+      };
+      rec.onerror = () => {
+        stopMicRecognition();
+        renderOverlay();
+      };
+      rec.onend = () => {
+        santaMicActive = false;
+        activeRecognition = null;
+        if (santaChatOpen) renderOverlay();
+      };
+      rec.start();
+    } catch {
+      stopMicRecognition();
+      renderOverlay();
+    }
+  }
+
   function renderOverlay() {
     let html = '';
-    if (modalView === 'levelSelect') {
+    if (santaChatOpen) {
+      html = buildSantaChatOverlay();
+    } else if (modalView === 'levelSelect') {
       html = buildLevelSelectOverlay();
     } else if (modalView === 'instructions') {
       html = buildInstructionsOverlay();
@@ -1624,6 +1793,13 @@ export function createGameUI(root, options = {}) {
       return;
     }
 
+    const guidanceBtn = e.target.closest('[data-guidance-mode]');
+    if (guidanceBtn) {
+      santaGuidanceMode = guidanceBtn.getAttribute('data-guidance-mode') || 'normal';
+      renderOverlay();
+      return;
+    }
+
     const actionEl = e.target.closest('[data-action]');
     if (!actionEl) return;
     if (actionEl.hasAttribute('disabled')) return;
@@ -1684,6 +1860,22 @@ export function createGameUI(root, options = {}) {
         modalView = null;
         clearCopyFeedback();
         callbacks.onPlay();
+        break;
+      case 'toggle-santa-chat':
+        hideWelcomeBubbleImmediately();
+        santaChatOpen = !santaChatOpen;
+        if (!santaChatOpen) stopMicRecognition();
+        renderHud();
+        renderOverlay();
+        break;
+      case 'close-santa-chat':
+        santaChatOpen = false;
+        stopMicRecognition();
+        renderHud();
+        renderOverlay();
+        break;
+      case 'santa-mic':
+        toggleMicRecognition();
         break;
       case 'open-levels':
         hideWelcomeBubbleImmediately();
@@ -1889,8 +2081,19 @@ export function createGameUI(root, options = {}) {
     if (label) label.textContent = `${pct}%`;
   };
 
+  const onSubmit = (e) => {
+    const form = e.target.closest('[data-role="santa-chat-form"]');
+    if (!form) return;
+    e.preventDefault();
+    const input = form.querySelector('input[name="question"]');
+    const q = input?.value || '';
+    if (input) input.value = '';
+    void submitSantaQuestion(q);
+  };
+
   root.addEventListener('click', onClick);
   root.addEventListener('input', onInput);
+  root.addEventListener('submit', onSubmit);
   window.addEventListener('keydown', onKeyDown);
 
   // Initial render
@@ -1917,6 +2120,7 @@ export function createGameUI(root, options = {}) {
     flashKeyIndicator,
     destroy() {
       stopTutorial();
+      stopMicRecognition();
       clearCopyFeedback();
       clearWelcomeBubbleTimers();
       santa.destroy();
@@ -1930,6 +2134,7 @@ export function createGameUI(root, options = {}) {
       keyHighlightTimers.clear();
       root.removeEventListener('click', onClick);
       root.removeEventListener('input', onInput);
+      root.removeEventListener('submit', onSubmit);
       window.removeEventListener('keydown', onKeyDown);
       autoAnimateControllers = [];
       root.innerHTML = '';
