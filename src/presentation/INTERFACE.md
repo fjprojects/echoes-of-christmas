@@ -31,6 +31,19 @@ POST /api/santa
 ```
 
 Return `{ "text": "Short friendly Santa line in simple English." }`. If the endpoint is absent, slow (`>2.5s`), or fails, `santa.js` automatically falls back to its verified prewritten scripts and caches the result.
+
+### Pre-Recorded Santa Voice Assets (Natural Voice Setup)
+
+No TTS credentials or voice recordings are configured in this repository yet. `santa.js` does **not** silently play robotic browser speech unless the player explicitly turns on **Browser Voice Fallback** inside **Sound & Voice**.
+
+To give Santa a warm, natural recorded voice with zero code changes, place MP3 files in `public/audio/santa/` matching `SANTA_VOICE_FILES` in `src/presentation/santa.js`:
+
+- `title-intro.mp3`
+- `first-echo-intro.mp3`, `first-echo-hint.mp3`, `first-echo-victory.mp3`
+- `two-hands-intro.mp3`, `two-hands-hint.mp3`, `two-hands-victory.mp3`
+- `lantern-grove-intro.mp3`, `lantern-grove-hint.mp3`, `lantern-grove-victory.mp3`
+- `echo-choir-intro.mp3`, `echo-choir-hint.mp3`, `echo-choir-note-c.mp3`, `echo-choir-note-g.mp3`, `echo-choir-gate.mp3`, `echo-choir-victory.mp3`
+- `campaign-victory.mp3`
 - `src/presentation/ui.js` — Premium indie-game UI layer (opening title screen, level select, instructions, minimal HUD, echo choir pips, control keycap strip, touch controls, whisper/hint strip, pause menu, level complete & final victory screens, optional AutoAnimate & Driver.js integration with graceful built-in fallbacks).
 - `src/styles.css` — Midnight-blue, snow, brass, frost-cyan, and warm-gold visual theme, responsive layout, accessibility focus rings, and `prefers-reduced-motion` support.
 

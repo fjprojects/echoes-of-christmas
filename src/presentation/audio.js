@@ -1,88 +1,122 @@
 /**
  * Echoes of Christmas — Original Procedural Soundtrack & Web Audio Engine
  *
- * Original composition ("Mistlewick Nocturne") synthesized entirely with the
- * Web Audio API — zero external recordings, zero copyrighted melodies, zero
- * heavy libraries.
- *
- * Features:
- *   - Separate Music & Sound Effects volume buses with smooth fade ramps.
- *   - Adaptive layering: peaceful intro → echo arpeggios → warm bass & shimmer.
- *   - Echo Choir mode: bell-friendly C-major bed that harmonizes with C / G / E.
- *   - Gentle transitions between Title, Gameplay, Pause, Level Complete, and Victory.
- *   - Single active controller registry so UI controls never spawn duplicate audio.
+ * Original composition ("Mistlewick Nocturne") featuring:
+ *   - Shared procedural stereo hall reverb (ConvolverNode impulse response)
+ *     so every instrument blooms warmly like a snowy village hall.
+ *   - Acoustic-inspired instruments: warm felt piano, detuned string pad,
+ *     crystalline celesta/music-box, tubular Christmas bells, sleigh bells,
+ *     soft plucked bass, and a gentle winter night breeze ambience.
+ *   - 64-step two-section (A + B) original score (~27s seamless loop) with
+ *     distinct moods for Title, Level Select, Gameplay, Echo Choir, Pause,
+ *     Level Complete, and Final Victory.
+ *   - Three completely independent buses with separate Mute & Volume (0..1):
+ *     Music, Sound Effects, and Santa Voice.
+ *   - Automatic deduplicated bell step detection + 60ms same-note guard so
+ *     coordinated events from `main.js` never double-play.
  */
 
 const MUTE_KEY = 'echoes-of-christmas-muted';
 const MUSIC_MUTE_KEY = 'echoes-of-christmas-music-muted';
 const SFX_MUTE_KEY = 'echoes-of-christmas-sfx-muted';
+const MUSIC_VOL_KEY = 'echoes-of-christmas-music-vol';
+const SFX_VOL_KEY = 'echoes-of-christmas-sfx-vol';
 
-function loadPref(key, sessionFallback = false) {
+function loadBool(key, defaultVal = false) {
   try {
     const sess = typeof window !== 'undefined' ? window.sessionStorage?.getItem(key) : null;
     if (sess === '1') return true;
     if (sess === '0') return false;
-    if (sessionFallback) return false;
     const local = typeof window !== 'undefined' ? window.localStorage?.getItem(key) : null;
-    return local === '1';
-  } catch {
-    return false;
-  }
+    if (local === '1') return true;
+    if (local === '0') return false;
+  } catch { /* ignore */ }
+  return defaultVal;
 }
 
-function savePref(key, value) {
+function saveBool(key, value) {
   const flag = value ? '1' : '0';
-  try {
-    window.sessionStorage?.setItem(key, flag);
-  } catch { /* ignore */ }
-  try {
-    window.localStorage?.setItem(key, flag);
-  } catch { /* ignore */ }
+  try { window.sessionStorage?.setItem(key, flag); } catch { /* ignore */ }
+  try { window.localStorage?.setItem(key, flag); } catch { /* ignore */ }
 }
 
-// Single active instance reference so UI controls share the one AudioContext.
+function loadNumber(key, fallback) {
+  try {
+    const raw = (typeof window !== 'undefined' && window.sessionStorage?.getItem(key))
+      ?? (typeof window !== 'undefined' && window.localStorage?.getItem(key));
+    const num = Number(raw);
+    if (raw !== null && raw !== undefined && Number.isFinite(num)) {
+      return Math.max(0, Math.min(1, num));
+    }
+  } catch { /* ignore */ }
+  return fallback;
+}
+
+function saveNumber(key, value) {
+  const clamped = String(Math.max(0, Math.min(1, Number(value) || 0)).toFixed(2));
+  try { window.sessionStorage?.setItem(key, clamped); } catch { /* ignore */ }
+  try { window.localStorage?.setItem(key, clamped); } catch { /* ignore */ }
+}
+
 let activeAudioInstance = null;
 
 export function getActiveAudio() {
   return activeAudioInstance;
 }
 
-// Original 32-step winter theme in C major / A minor (~74 BPM eighth-note grid).
-// 4 chords × 8 steps each: Cadd9 → Am7 → Fmaj7 → G6 (loops seamlessly back to C).
-const CHORD_PROG = Object.freeze([
-  { step: 0, pad: [261.63, 329.63, 392.00, 493.88], bass: 130.81, arp: [523.25, 659.25, 783.99, 659.25] }, // Cmaj7
-  { step: 8, pad: [220.00, 261.63, 329.63, 392.00], bass: 110.00, arp: [440.00, 523.25, 659.25, 523.25] }, // Am7
-  { step: 16, pad: [174.61, 220.00, 261.63, 329.63], bass: 87.31, arp: [349.23, 440.00, 523.25, 659.25] }, // Fmaj7
-  { step: 24, pad: [196.00, 246.94, 293.66, 392.00], bass: 98.00, arp: [392.00, 493.88, 587.33, 659.25] }, // G6
+// Original 64-step (A + B sections) winter composition in C major / A minor.
+// 8 chords × 8 steps each, looping smoothly back to Cmaj7.
+const CHORDS = Object.freeze([
+  // Section A — Warm & welcoming ("Mistlewick Square")
+  { pad: [261.63, 329.63, 392.00, 493.88], bass: 130.81, piano: [261.63, 329.63, 392.00, 523.25], arp: [523.25, 659.25, 783.99, 659.25] }, // Cmaj7
+  { pad: [220.00, 261.63, 329.63, 392.00], bass: 110.00, piano: [220.00, 261.63, 329.63, 440.00], arp: [440.00, 523.25, 659.25, 523.25] }, // Am7
+  { pad: [174.61, 220.00, 261.63, 329.63], bass: 87.31,  piano: [174.61, 220.00, 261.63, 392.00], arp: [349.23, 440.00, 523.25, 659.25] }, // Fmaj7
+  { pad: [196.00, 246.94, 293.66, 392.00], bass: 98.00,  piano: [196.00, 246.94, 293.66, 440.00], arp: [392.00, 493.88, 587.33, 659.25] }, // G6
+  // Section B — Hopeful & uplifting ("Lanterns in the Snow")
+  { pad: [164.81, 196.00, 246.94, 329.63], bass: 82.41,  piano: [164.81, 246.94, 329.63, 392.00], arp: [392.00, 493.88, 659.25, 493.88] }, // Em7
+  { pad: [174.61, 220.00, 261.63, 329.63], bass: 87.31,  piano: [174.61, 220.00, 329.63, 440.00], arp: [440.00, 523.25, 659.25, 523.25] }, // Fmaj7
+  { pad: [146.83, 220.00, 261.63, 329.63], bass: 73.42,  piano: [146.83, 220.00, 261.63, 392.00], arp: [392.00, 440.00, 523.25, 659.25] }, // Dm9
+  { pad: [196.00, 246.94, 293.66, 392.00], bass: 98.00,  piano: [196.00, 246.94, 349.23, 493.88], arp: [493.88, 587.33, 659.25, 783.99] }, // G7sus->resolve
 ]);
 
-// Gentle original music-box melody (null = soft breathing rest).
+// Expressive original melody across 64 steps (Section A + Section B)
 const MELODY_MAIN = Object.freeze([
+  // Section A
   659.25, null, 783.99, null, 1046.50, null, 987.77, 783.99,
   659.25, null, 587.33, null, 523.25, null, null, 659.25,
   698.46, null, 880.00, null, 783.99, null, 659.25, null,
   587.33, null, 659.25, 783.99, 659.25, null, 587.33, null,
+  // Section B
+  783.99, null, 987.77, null, 1046.50, 987.77, 880.00, null,
+  880.00, null, 783.99, 659.25, 523.25, null, 659.25, null,
+  698.46, null, 659.25, 587.33, 523.25, null, 440.00, null,
+  587.33, null, 659.25, null, 783.99, null, 659.25, null,
 ]);
 
-// Quieter bell-friendly melody variant used during The Echo Choir so C / G / E stand out.
+// Spacious bell-friendly arrangement for The Echo Choir (harmonizes with C / G / E)
 const MELODY_CHOIR = Object.freeze([
   523.25, null, null, null, 659.25, null, null, null,
   null, null, 783.99, null, null, null, 659.25, null,
   523.25, null, null, null, 440.00, null, null, null,
   392.00, null, null, 493.88, null, null, null, null,
+  659.25, null, null, null, 783.99, null, null, null,
+  null, null, 523.25, null, null, null, 659.25, null,
+  587.33, null, null, null, 440.00, null, null, null,
+  493.88, null, null, 587.33, null, null, null, null,
 ]);
 
+// Musical bell pitches (C5, E5, G5 — warm, unmistakable C-major triad)
 const BELL_FREQUENCIES = Object.freeze({
-  C: 523.25, // C5
+  C: 523.25,
   D: 587.33,
-  E: 659.25, // E5
+  E: 659.25,
   F: 698.46,
-  G: 783.99, // G5
+  G: 783.99,
   A: 880.00,
   B: 987.77,
 });
 
-const STEP_MS = 405; // ~74 BPM eighth-note pulse
+const STEP_MS = 420; // ~71 BPM gentle winter eighth-note feel
 
 export function createAudio(options = {}) {
   let ctx = null;
@@ -90,12 +124,17 @@ export function createAudio(options = {}) {
   let musicGain = null;
   let musicFilter = null;
   let sfxGain = null;
+  let reverbNode = null;
+  let reverbReturn = null;
   let noiseBuffer = null;
+  let windSource = null;
+  let windGain = null;
 
-  const initialMasterMute = options.muted ?? loadPref(MUTE_KEY);
-  let muted = Boolean(initialMasterMute);
-  let musicMuted = Boolean(options.musicMuted ?? loadPref(MUSIC_MUTE_KEY, true));
-  let sfxMuted = Boolean(options.sfxMuted ?? loadPref(SFX_MUTE_KEY, true));
+  let muted = Boolean(options.muted ?? loadBool(MUTE_KEY, false));
+  let musicMuted = Boolean(options.musicMuted ?? loadBool(MUSIC_MUTE_KEY, false));
+  let sfxMuted = Boolean(options.sfxMuted ?? loadBool(SFX_MUTE_KEY, false));
+  let musicVolume = options.musicVolume ?? loadNumber(MUSIC_VOL_KEY, 0.72);
+  let sfxVolume = options.sfxVolume ?? loadNumber(SFX_VOL_KEY, 0.85);
 
   let musicTimer = null;
   let musicStep = 0;
@@ -103,8 +142,8 @@ export function createAudio(options = {}) {
   let duckTimer = null;
   let destroyed = false;
 
-  // Adaptive scene parameters
-  let scene = 'title'; // 'title' | 'playing' | 'paused' | 'levelComplete' | 'victory'
+  // Adaptive scene state
+  let scene = 'title';
   let echoCount = 0;
   let isChoirLevel = false;
   let prevMelodyProgress = 0;
@@ -119,40 +158,99 @@ export function createAudio(options = {}) {
 
   function computeMusicTargetGain() {
     if (muted || musicMuted) return 0;
-    if (speechDucking) return 0.08;
-    if (scene === 'paused') return 0.14;
-    if (scene === 'levelComplete' || scene === 'victory') return 0.18;
-    if (scene === 'levelSelect') return 0.40;
-    if (scene === 'title') return 0.30; // Quiet magical opening story
-    return 0.42;
+    let sceneScale = 0.56;
+    if (speechDucking) sceneScale = 0.14;
+    else if (scene === 'paused') sceneScale = 0.22;
+    else if (scene === 'levelComplete') sceneScale = 0.28;
+    else if (scene === 'victory') sceneScale = 0.36;
+    else if (scene === 'levelSelect') sceneScale = 0.58;
+    else if (scene === 'title') sceneScale = 0.44;
+    return musicVolume * sceneScale;
   }
 
   function computeFilterFreq() {
-    if (scene === 'paused') return 720;
-    if (scene === 'title') return 2050;
-    if (scene === 'levelSelect') return 3150;
-    if (scene === 'victory') return 4200;
-    return isChoirLevel ? 2900 : 2700;
+    if (scene === 'paused') return 780;
+    if (speechDucking) return 1500;
+    if (scene === 'title') return 2600;
+    if (scene === 'levelSelect') return 3600;
+    if (scene === 'victory') return 5200;
+    return isChoirLevel ? 3400 : 3200;
   }
 
-  function applyGainTargets(timeConstant = 0.12) {
+  function applyGainTargets(timeConstant = 0.14) {
     if (!ctx || !master || !musicGain || !sfxGain || !musicFilter) return;
     const now = ctx.currentTime;
-    master.gain.setTargetAtTime(muted ? 0 : 0.78, now, 0.04);
+    master.gain.setTargetAtTime(muted ? 0 : 0.86, now, 0.04);
     musicGain.gain.setTargetAtTime(computeMusicTargetGain(), now, timeConstant);
-    sfxGain.gain.setTargetAtTime(muted || sfxMuted ? 0 : 0.62, now, 0.03);
-    musicFilter.frequency.setTargetAtTime(computeFilterFreq(), now, 0.22);
+    sfxGain.gain.setTargetAtTime(muted || sfxMuted ? 0 : sfxVolume * 0.78, now, 0.04);
+    musicFilter.frequency.setTargetAtTime(computeFilterFreq(), now, 0.25);
+    if (windGain) {
+      const windLevel = muted || musicMuted || scene === 'paused' || speechDucking ? 0 : musicVolume * 0.014;
+      windGain.gain.setTargetAtTime(windLevel, now, 0.45);
+    }
   }
 
   function buildNoiseBuffer() {
     if (!ctx) return;
-    const len = Math.floor(ctx.sampleRate * 0.25);
+    const len = Math.floor(ctx.sampleRate * 2.0);
     const buf = ctx.createBuffer(1, len, ctx.sampleRate);
     const data = buf.getChannelData(0);
+    let lastOut = 0;
+    // Soft pink-ish noise for natural wind & snow footsteps
     for (let i = 0; i < len; i++) {
-      data[i] = Math.random() * 2 - 1;
+      const white = Math.random() * 2 - 1;
+      data[i] = (lastOut + 0.045 * white) / 1.045;
+      lastOut = data[i];
+      data[i] *= 2.4;
     }
     noiseBuffer = buf;
+  }
+
+  /**
+   * Build a lush 2.4s stereo concert-hall impulse response for warm acoustic bloom.
+   */
+  function buildReverbImpulse() {
+    if (!ctx || typeof ctx.createConvolver !== 'function') return null;
+    try {
+      const duration = 2.4;
+      const len = Math.floor(ctx.sampleRate * duration);
+      const impulse = ctx.createBuffer(2, len, ctx.sampleRate);
+      for (let ch = 0; ch < 2; ch++) {
+        const data = impulse.getChannelData(ch);
+        for (let i = 0; i < len; i++) {
+          const decay = Math.pow(1 - i / len, 2.7);
+          data[i] = (Math.random() * 2 - 1) * decay * 0.55;
+        }
+      }
+      const convolver = ctx.createConvolver();
+      convolver.buffer = impulse;
+      return convolver;
+    } catch {
+      return null;
+    }
+  }
+
+  function startWinterWind() {
+    if (!ctx || !noiseBuffer || !musicFilter || windSource) return;
+    try {
+      const src = ctx.createBufferSource();
+      src.buffer = noiseBuffer;
+      src.loop = true;
+
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.value = 340;
+      filter.Q.value = 0.8;
+
+      windGain = ctx.createGain();
+      windGain.gain.value = 0;
+
+      src.connect(filter);
+      filter.connect(windGain);
+      windGain.connect(musicFilter);
+      src.start();
+      windSource = src;
+    } catch { /* ignore in minimal mocks */ }
   }
 
   const ensureContext = () => {
@@ -163,24 +261,36 @@ export function createAudio(options = {}) {
       ctx = new AudioCtx();
 
       master = ctx.createGain();
-      master.gain.value = muted ? 0 : 0.78;
+      master.gain.value = muted ? 0 : 0.86;
       master.connect(ctx.destination);
+
+      // Shared warm hall reverb return
+      reverbNode = buildReverbImpulse();
+      if (reverbNode) {
+        reverbReturn = ctx.createGain();
+        reverbReturn.gain.value = 0.36;
+        reverbNode.connect(reverbReturn);
+        reverbReturn.connect(master);
+      }
 
       musicFilter = ctx.createBiquadFilter();
       musicFilter.type = 'lowpass';
       musicFilter.frequency.value = computeFilterFreq();
-      musicFilter.Q.value = 0.6;
+      musicFilter.Q.value = 0.55;
 
       musicGain = ctx.createGain();
       musicGain.gain.value = computeMusicTargetGain();
       musicFilter.connect(musicGain);
       musicGain.connect(master);
+      if (reverbNode) musicGain.connect(reverbNode);
 
       sfxGain = ctx.createGain();
-      sfxGain.gain.value = muted || sfxMuted ? 0 : 0.62;
+      sfxGain.gain.value = muted || sfxMuted ? 0 : sfxVolume * 0.78;
       sfxGain.connect(master);
+      if (reverbNode) sfxGain.connect(reverbNode);
 
       buildNoiseBuffer();
+      startWinterWind();
     }
     if (ctx.state === 'suspended') {
       ctx.resume().catch(() => {});
@@ -190,21 +300,21 @@ export function createAudio(options = {}) {
 
   function duckMusic(durationMs = 1800) {
     if (!ctx || !musicGain || muted || musicMuted) return;
-    musicGain.gain.setTargetAtTime(0.11, ctx.currentTime, 0.08);
+    musicGain.gain.setTargetAtTime(Math.min(computeMusicTargetGain(), musicVolume * 0.14), ctx.currentTime, 0.08);
     if (duckTimer) window.clearTimeout(duckTimer);
     duckTimer = window.setTimeout(() => {
       duckTimer = null;
-      applyGainTargets(0.35);
+      applyGainTargets(0.4);
     }, durationMs);
   }
 
   function playTone(freq, {
-    duration = 0.35,
+    duration = 0.45,
     type = 'sine',
-    gain = 0.16,
+    gain = 0.14,
     delay = 0,
     detune = 0,
-    attack = 0.01,
+    attack = 0.012,
     bus = 'sfx',
   } = {}) {
     const c = ensureContext();
@@ -228,30 +338,61 @@ export function createAudio(options = {}) {
     osc.connect(env);
     env.connect(dest);
     osc.start(start);
-    osc.stop(start + duration + 0.04);
+    osc.stop(start + duration + 0.05);
   }
 
-  /** Soft music-box / celesta note with delicate crystalline overtone. */
-  function playCelesta(freq, delay = 0, gain = 0.12, duration = 0.85, bus = 'sfx') {
-    playTone(freq, { type: 'sine', gain, delay, duration, attack: 0.01, bus });
-    playTone(freq * 2, { type: 'triangle', gain: gain * 0.22, delay, duration: duration * 0.48, attack: 0.006, bus });
+  /** Warm felt-piano note (soft fundamental + subtle 2nd/3rd harmonics). */
+  function playFeltPiano(freq, delay = 0, gain = 0.08, duration = 1.9, bus = 'music') {
+    playTone(freq, { type: 'triangle', gain, delay, duration, attack: 0.016, bus });
+    playTone(freq, { type: 'sine', gain: gain * 0.72, delay, duration: duration * 1.15, attack: 0.02, detune: 2, bus });
+    playTone(freq * 2, { type: 'sine', gain: gain * 0.18, delay, duration: duration * 0.52, attack: 0.012, bus });
+    playTone(freq * 3, { type: 'sine', gain: gain * 0.05, delay, duration: duration * 0.25, attack: 0.008, bus });
   }
 
-  /** Warm soft string-pad chord with slow swell and gentle release. */
-  function playPadChord(freqs, duration = 3.6, gain = 0.030) {
+  /** Sparkling celesta / music-box note with soft crystalline shimmer. */
+  function playCelesta(freq, delay = 0, gain = 0.10, duration = 1.25, bus = 'sfx') {
+    playTone(freq, { type: 'sine', gain, delay, duration, attack: 0.009, bus });
+    playTone(freq * 2, { type: 'sine', gain: gain * 0.30, delay, duration: duration * 0.65, attack: 0.006, detune: 3, bus });
+    playTone(freq * 3.01, { type: 'triangle', gain: gain * 0.08, delay, duration: duration * 0.32, attack: 0.004, bus });
+  }
+
+  /** Lush warm string-pad chord with gentle stereo-like detune swell. */
+  function playPadChord(freqs, duration = 4.2, gain = 0.028) {
     for (let i = 0; i < freqs.length; i++) {
       const f = freqs[i];
-      playTone(f, {
-        type: 'triangle',
-        gain,
-        duration,
-        attack: 0.55,
-        detune: (i % 2 === 0 ? -4 : 4),
-        bus: 'music',
-      });
+      playTone(f, { type: 'triangle', gain, duration, attack: 0.75, detune: -5, bus: 'music' });
+      playTone(f, { type: 'sine', gain: gain * 0.85, duration: duration * 1.05, attack: 0.85, detune: 5, bus: 'music' });
     }
   }
 
+  /** Delicate filtered sleigh-bell shimmer. */
+  function playSleighGlint(gain = 0.024, delay = 0, bus = 'music') {
+    const c = ensureContext();
+    if (!c || muted || destroyed || !noiseBuffer) return;
+    const dest = bus === 'music' ? musicFilter : sfxGain;
+    if (!dest || (bus === 'music' && musicMuted) || (bus === 'sfx' && sfxMuted)) return;
+
+    const start = c.currentTime + delay;
+    const src = c.createBufferSource();
+    src.buffer = noiseBuffer;
+    const hp = c.createBiquadFilter();
+    hp.type = 'bandpass';
+    hp.frequency.value = 6200 + Math.random() * 800;
+    hp.Q.value = 2.6;
+
+    const env = c.createGain();
+    env.gain.setValueAtTime(0.0001, start);
+    env.gain.linearRampToValueAtTime(gain, start + 0.015);
+    env.gain.exponentialRampToValueAtTime(0.0001, start + 0.14);
+
+    src.connect(hp);
+    hp.connect(env);
+    env.connect(dest);
+    src.start(start);
+    src.stop(start + 0.16);
+  }
+
+  /** Crisp, soft snow-crunch footstep (echoes sound lighter and frostier). */
   function playSnowStep(isEcho = false) {
     const c = ensureContext();
     if (!c || muted || sfxMuted || !sfxGain || !noiseBuffer) return;
@@ -261,23 +402,29 @@ export function createAudio(options = {}) {
 
     const filter = c.createBiquadFilter();
     filter.type = 'bandpass';
-    filter.frequency.value = isEcho ? 2400 : 1200 + Math.random() * 260;
-    filter.Q.value = isEcho ? 3.2 : 1.8;
+    filter.frequency.value = isEcho ? 2550 : 950 + Math.random() * 240;
+    filter.Q.value = isEcho ? 2.8 : 1.4;
 
     const env = c.createGain();
-    const peak = isEcho ? 0.042 : 0.085;
-    env.gain.setValueAtTime(0.001, start);
-    env.gain.linearRampToValueAtTime(peak, start + 0.015);
-    env.gain.exponentialRampToValueAtTime(0.001, start + 0.085);
+    const peak = isEcho ? 0.048 : 0.11;
+    env.gain.setValueAtTime(0.0001, start);
+    env.gain.linearRampToValueAtTime(peak, start + 0.018);
+    env.gain.exponentialRampToValueAtTime(0.0001, start + 0.11);
 
     src.connect(filter);
     filter.connect(env);
     env.connect(sfxGain);
     src.start(start);
-    src.stop(start + 0.1);
+    src.stop(start + 0.13);
+    if (isEcho) {
+      playCelesta(1568, 0.01, 0.016, 0.25, 'sfx');
+    }
   }
 
-  /** Soft, magical Christmas bell chime with 60ms same-note duplicate guard. */
+  /**
+   * Rich tubular Christmas bell chime using classic bell partial ratios
+   * (1.0, 2.0, 2.756, 4.07) with smooth attack, shimmer, and 60ms debounce.
+   */
   function playBellNote(note, isEcho = false) {
     const key = String(note || 'C').toUpperCase();
     const freq = BELL_FREQUENCIES[key] || BELL_FREQUENCIES.C;
@@ -286,85 +433,66 @@ export function createAudio(options = {}) {
     if (now - prev < 60) return;
     lastBellTimeByNote.set(key, now);
 
-    const vol = isEcho ? 0.13 : 0.15;
-    playTone(freq, { type: 'sine', gain: vol, duration: 1.15, attack: 0.008, bus: 'sfx' });
-    playTone(freq * 2, { type: 'triangle', gain: vol * 0.28, duration: 0.58, attack: 0.006, bus: 'sfx' });
-    playTone(freq * 3, { type: 'sine', gain: vol * 0.09, duration: 0.36, attack: 0.005, bus: 'sfx' });
+    const vol = isEcho ? 0.14 : 0.16;
+    // Fundamental + octave hum + characteristic minor-ish bell shimmer partials
+    playTone(freq, { type: 'sine', gain: vol, duration: 1.85, attack: 0.006, bus: 'sfx' });
+    playTone(freq * 2.0, { type: 'sine', gain: vol * 0.42, duration: 1.15, attack: 0.005, detune: 2, bus: 'sfx' });
+    playTone(freq * 2.756, { type: 'sine', gain: vol * 0.16, duration: 0.72, attack: 0.004, bus: 'sfx' });
+    playTone(freq * 4.07, { type: 'sine', gain: vol * 0.07, duration: 0.36, attack: 0.003, bus: 'sfx' });
+    playSleighGlint(isEcho ? 0.018 : 0.012, 0.01, 'sfx');
   }
 
-  /** Delicate soft sleigh-bell glint on the music bus for winter atmosphere. */
-  function playSleighGlint(gain = 0.018) {
-    const c = ensureContext();
-    if (!c || muted || musicMuted || !musicFilter || !noiseBuffer) return;
-    const start = c.currentTime;
-    const src = c.createBufferSource();
-    src.buffer = noiseBuffer;
-    const hp = c.createBiquadFilter();
-    hp.type = 'highpass';
-    hp.frequency.value = 5400;
-    const env = c.createGain();
-    env.gain.setValueAtTime(0.0001, start);
-    env.gain.linearRampToValueAtTime(gain, start + 0.012);
-    env.gain.exponentialRampToValueAtTime(0.0001, start + 0.11);
-    src.connect(hp);
-    hp.connect(env);
-    env.connect(musicFilter);
-    src.start(start);
-    src.stop(start + 0.12);
-  }
-
-  /** One scheduler tick of the original adaptive Christmas soundtrack. */
+  /** One scheduler tick of the 64-step original adaptive Christmas score. */
   function tickMusic() {
     if (destroyed || muted || musicMuted || !ctx || ctx.state !== 'running') return;
-    if (scene === 'victory') return; // Victory plays its own special theme.
+    if (scene === 'victory') return; // Victory plays its own festive theme.
 
-    const stepIdx = musicStep % 32;
-    const chord = CHORD_PROG[Math.floor(stepIdx / 8)];
+    const stepIdx = musicStep % 64;
+    const chord = CHORDS[Math.floor(stepIdx / 8)];
 
-    // Layer 0 (always): Warm winter string pad on every chord change
+    // Warm sustained string pad on each chord change
     if (stepIdx % 8 === 0) {
-      playPadChord(chord.pad, 3.85, scene === 'paused' ? 0.022 : 0.032);
+      playPadChord(chord.pad, 4.1, scene === 'paused' ? 0.018 : 0.026);
     }
 
-    // Layer 0 (always): Gentle celesta lead melody (sparser during Echo Choir)
+    // Soft felt-piano broken accompaniment chords (gives a real musical pulse!)
+    if (scene !== 'levelComplete' && stepIdx % 4 === 0) {
+      const pIdx = Math.floor((stepIdx % 8) / 4);
+      const pNote = chord.piano[pIdx];
+      playFeltPiano(pNote, 0, scene === 'title' ? 0.055 : 0.062, 1.85, 'music');
+      playFeltPiano(chord.piano[pIdx + 2], 0.19, 0.036, 1.4, 'music');
+    }
+
+    // Lead celesta melody (spacious during Echo Choir so C/G/E bells shine)
     const melodyLine = isChoirLevel ? MELODY_CHOIR : MELODY_MAIN;
     const note = melodyLine[stepIdx];
     if (note && scene !== 'levelComplete') {
-      playCelesta(note, 0, isChoirLevel ? 0.055 : 0.072, 1.35, 'music');
+      playCelesta(note, 0, isChoirLevel ? 0.052 : 0.068, 1.55, 'music');
     }
 
-    // Welcoming winter shimmer on Level Select
+    // Level Select: cheerful winter sleigh bells & sparkle
     if (scene === 'levelSelect' && stepIdx % 4 === 2) {
-      playCelesta(chord.arp[Math.floor((stepIdx % 8) / 2)], 0, 0.028, 0.85, 'music');
-      if (stepIdx % 8 === 2) playSleighGlint(0.014);
+      playCelesta(chord.arp[Math.floor((stepIdx % 8) / 2)], 0, 0.030, 0.9, 'music');
+      if (stepIdx % 8 === 2) playSleighGlint(0.018, 0, 'music');
     }
 
-    // Layer 1 (1+ Echo): Delicate harp-like arpeggio counter-voice
+    // Layer 1 (1+ Echo): delicate harp-like echo arpeggio
     if (echoCount >= 1 && scene === 'playing' && stepIdx % 2 === 1) {
       const arpNote = chord.arp[Math.floor((stepIdx % 8) / 2)];
-      playCelesta(arpNote, 0, isChoirLevel ? 0.022 : 0.036, 0.72, 'music');
+      playCelesta(arpNote, 0, isChoirLevel ? 0.022 : 0.036, 0.85, 'music');
     }
 
-    // Layer 2 (2+ Echoes): Warm cello bass undertone, frosty shimmer & sleigh glint
+    // Layer 2 (2+ Echoes): warm acoustic bass & soft sleigh bells
     if (echoCount >= 2 && scene === 'playing') {
       if (stepIdx % 8 === 0 || stepIdx % 8 === 4) {
-        playTone(chord.bass, {
-          type: 'sine',
-          gain: 0.068,
-          duration: 1.9,
-          attack: 0.14,
-          bus: 'music',
-        });
-      }
-      if (stepIdx % 8 === 6) {
-        playCelesta(chord.pad[3] * 2, 0, 0.024, 1.5, 'music');
+        playFeltPiano(chord.bass, 0, 0.072, 2.0, 'music');
       }
       if (stepIdx % 8 === 2 || stepIdx % 8 === 6) {
-        playSleighGlint(0.016);
+        playSleighGlint(0.018, 0, 'music');
       }
     }
 
-    musicStep = (musicStep + 1) % 32;
+    musicStep = (musicStep + 1) % 64;
   }
 
   function startAmbient() {
@@ -390,96 +518,103 @@ export function createAudio(options = {}) {
         playSnowStep(Boolean(payload.isEcho));
         break;
       case 'wait':
-        playCelesta(587.33, 0, 0.05, 0.24, 'sfx');
+        playFeltPiano(523.25, 0, 0.038, 0.45, 'sfx');
         break;
       case 'blocked':
-        playTone(135, { type: 'triangle', gain: 0.095, duration: 0.12, bus: 'sfx' });
+        playTone(125, { type: 'triangle', gain: 0.085, duration: 0.12, bus: 'sfx' });
         break;
       case 'uiClick':
-        playCelesta(783.99, 0, 0.065, 0.18, 'sfx');
+        playCelesta(783.99, 0, 0.055, 0.22, 'sfx');
         break;
       case 'plateOn':
-        playCelesta(523.25, 0, 0.11, 0.55, 'sfx');
-        playCelesta(659.25, 0.05, 0.09, 0.65, 'sfx');
+        playTone(196.0, { type: 'triangle', gain: 0.08, duration: 0.18, bus: 'sfx' });
+        playCelesta(523.25, 0.02, 0.10, 0.65, 'sfx');
+        playCelesta(659.25, 0.07, 0.085, 0.72, 'sfx');
         break;
       case 'plateOff':
-        playTone(392.0, { type: 'sine', gain: 0.06, duration: 0.22, bus: 'sfx' });
+        playTone(392.0, { type: 'sine', gain: 0.05, duration: 0.24, bus: 'sfx' });
+        break;
+      case 'lanternOn':
+        playCelesta(659.25, 0, 0.10, 0.75, 'sfx');
+        playCelesta(783.99, 0.06, 0.095, 0.85, 'sfx');
+        playCelesta(1046.5, 0.12, 0.09, 1.05, 'sfx');
+        playSleighGlint(0.02, 0.04, 'sfx');
         break;
       case 'gateOpen':
-        playTone(293.66, { type: 'triangle', gain: 0.10, duration: 0.35, bus: 'sfx' });
-        playCelesta(440.0, 0.04, 0.10, 0.65, 'sfx');
-        playCelesta(587.33, 0.1, 0.08, 0.72, 'sfx');
+        // Satisfying brass unlock + shimmering upward chord
+        playTone(196.0, { type: 'triangle', gain: 0.11, duration: 0.42, bus: 'sfx' });
+        playFeltPiano(392.0, 0.04, 0.09, 1.0, 'sfx');
+        playCelesta(523.25, 0.08, 0.10, 0.9, 'sfx');
+        playCelesta(659.25, 0.14, 0.095, 1.0, 'sfx');
+        playCelesta(783.99, 0.20, 0.09, 1.2, 'sfx');
+        playSleighGlint(0.024, 0.12, 'sfx');
         break;
       case 'gateClose':
-        playTone(220.0, { type: 'triangle', gain: 0.085, duration: 0.26, bus: 'sfx' });
-        playTone(164.81, { type: 'sine', gain: 0.07, duration: 0.3, bus: 'sfx' });
+        playTone(220.0, { type: 'triangle', gain: 0.08, duration: 0.26, bus: 'sfx' });
+        playTone(164.81, { type: 'sine', gain: 0.065, duration: 0.30, bus: 'sfx' });
         break;
       case 'bell':
       case 'bellRung':
         playBellNote(payload.note, (payload.actor ?? 0) > 0 || Boolean(payload.isEcho));
         break;
       case 'melodyComplete': {
-        duckMusic(1800);
+        duckMusic(2200);
         const notes = [523.25, 659.25, 783.99, 1046.5];
-        notes.forEach((n, i) => playCelesta(n, i * 0.09, 0.11, 1.15, 'sfx'));
+        notes.forEach((n, i) => playCelesta(n, i * 0.10, 0.12, 1.45, 'sfx'));
+        playSleighGlint(0.03, 0.28, 'sfx');
         break;
       }
       case 'melodyReset':
-        playTone(440.0, { type: 'sine', gain: 0.075, duration: 0.22, bus: 'sfx' });
-        playTone(349.23, { type: 'sine', gain: 0.065, delay: 0.08, duration: 0.28, bus: 'sfx' });
+        playFeltPiano(392.0, 0, 0.065, 0.42, 'sfx');
+        playFeltPiano(329.63, 0.10, 0.055, 0.48, 'sfx');
         break;
       case 'rewind':
       case 'echoSpawn': {
-        const notes = [880, 783.99, 659.25, 587.33, 880, 1046.5];
-        notes.forEach((n, i) => playCelesta(n, i * 0.045, 0.09, 0.62, 'sfx'));
+        // Dreamy crystalline reverse-bell shimmer
+        const notes = [1046.5, 880.0, 783.99, 659.25, 783.99, 1046.5];
+        notes.forEach((n, i) => playCelesta(n, i * 0.048, 0.085, 0.85, 'sfx'));
+        playSleighGlint(0.022, 0.10, 'sfx');
         break;
       }
       case 'restart':
-        playCelesta(493.88, 0, 0.08, 0.4, 'sfx');
-        playCelesta(392.0, 0.07, 0.08, 0.5, 'sfx');
+        playFeltPiano(493.88, 0, 0.07, 0.55, 'sfx');
+        playFeltPiano(392.0, 0.09, 0.065, 0.65, 'sfx');
         break;
-      case 'levelComplete': {
-        if (now - lastCelebrationAudioAt < 650) break;
-        lastCelebrationAudioAt = now;
-        duckMusic(2400);
-        if (isChoirLevel) {
-          // Echo Choir C -> G -> E resolution swelling into a happy Christmas chord
-          const phrase = [523.25, 783.99, 659.25, 783.99, 1046.5];
-          phrase.forEach((n, i) => playCelesta(n, i * 0.14, 0.115, 1.35, 'sfx'));
-          playCelesta(523.25, 0.74, 0.09, 1.9, 'sfx');
-          playCelesta(659.25, 0.74, 0.085, 1.9, 'sfx');
-          playCelesta(783.99, 0.74, 0.085, 1.9, 'sfx');
-        } else {
-          const notes = [523.25, 659.25, 783.99, 1046.5, 1318.51];
-          notes.forEach((n, i) => playCelesta(n, i * 0.11, 0.115, 1.25, 'sfx'));
-        }
-        break;
-      }
+      case 'levelComplete':
       case 'choirComplete': {
         if (now - lastCelebrationAudioAt < 650) break;
         lastCelebrationAudioAt = now;
-        duckMusic(2600);
-        const phrase = [523.25, 783.99, 659.25, 783.99, 1046.5];
-        phrase.forEach((n, i) => playCelesta(n, i * 0.14, 0.115, 1.35, 'sfx'));
-        playCelesta(523.25, 0.74, 0.09, 1.9, 'sfx');
-        playCelesta(659.25, 0.74, 0.085, 1.9, 'sfx');
-        playCelesta(783.99, 0.74, 0.085, 1.9, 'sfx');
+        duckMusic(2800);
+        if (isChoirLevel || eventName === 'choirComplete') {
+          playPadChord([261.63, 329.63, 392.00, 523.25], 3.0, 0.034);
+          const phrase = [523.25, 783.99, 659.25, 783.99, 1046.5];
+          phrase.forEach((n, i) => playCelesta(n, i * 0.14, 0.12, 1.5, 'sfx'));
+          playSleighGlint(0.03, 0.45, 'sfx');
+        } else {
+          playPadChord([261.63, 329.63, 392.00], 2.5, 0.028);
+          const notes = [523.25, 659.25, 783.99, 1046.5, 1318.51];
+          notes.forEach((n, i) => playCelesta(n, i * 0.11, 0.115, 1.4, 'sfx'));
+          playSleighGlint(0.024, 0.30, 'sfx');
+        }
         break;
       }
       case 'victory': {
         if (now - lastCelebrationAudioAt < 650) break;
         lastCelebrationAudioAt = now;
-        // Original joyful Christmas finale ("Lights of Mistlewick")
-        playPadChord([261.63, 329.63, 392.00, 523.25], 4.2, 0.045);
+        // Original uplifting Christmas finale ("Lights of Mistlewick")
+        playPadChord([261.63, 329.63, 392.00, 523.25], 4.8, 0.044);
+        playFeltPiano(130.81, 0.0, 0.09, 2.4, 'music');
+        playFeltPiano(174.61, 2.1, 0.08, 2.4, 'music');
+        playFeltPiano(196.00, 3.2, 0.08, 2.6, 'music');
         const fanfare = [
-          [523.25, 0.00], [659.25, 0.22], [783.99, 0.44], [1046.50, 0.68],
-          [987.77, 1.12], [880.00, 1.38], [783.99, 1.64], [880.00, 2.02],
-          [783.99, 2.34], [659.25, 2.66], [783.99, 3.00], [1046.50, 3.44],
+          [523.25, 0.00], [659.25, 0.24], [783.99, 0.48], [1046.50, 0.74],
+          [987.77, 1.20], [880.00, 1.46], [783.99, 1.72], [880.00, 2.10],
+          [783.99, 2.44], [659.25, 2.76], [783.99, 3.12], [1046.50, 3.60],
         ];
         fanfare.forEach(([n, delay], i) => {
-          playCelesta(n, delay, i === fanfare.length - 1 ? 0.14 : 0.11, i === fanfare.length - 1 ? 2.4 : 1.15, 'music');
+          playCelesta(n, delay, i === fanfare.length - 1 ? 0.14 : 0.11, i === fanfare.length - 1 ? 2.6 : 1.35, 'music');
+          if (i % 3 === 0) playSleighGlint(0.022, delay, 'music');
         });
-        playPadChord([174.61, 220.00, 261.63, 349.23], 3.2, 0.036);
         break;
       }
       default:
@@ -488,8 +623,7 @@ export function createAudio(options = {}) {
   }
 
   /**
-   * Sync soundtrack mood and layers directly from a presentation state snapshot.
-   * Safe to call on every UI update.
+   * Sync soundtrack mood, layers, and automatic bell detection from game snapshot.
    */
   function syncState(snapshot) {
     if (!snapshot || typeof snapshot !== 'object') return;
@@ -502,8 +636,6 @@ export function createAudio(options = {}) {
     const nextTurn = Number(snapshot.turn ?? 0);
     const nextBells = Array.isArray(snapshot.bells) ? snapshot.bells : [];
 
-    // Build current actor coordinates so we can detect steps onto C / G / E bells
-    // even if the host controller does not forward individual 'bellRung' events.
     const nextActorCoords = new Map();
     if (snapshot.player) {
       nextActorCoords.set('player', `${snapshot.player.x},${snapshot.player.y}`);
@@ -520,7 +652,6 @@ export function createAudio(options = {}) {
       prevTurnForBells = nextTurn;
       prevBellActors = nextActorCoords;
     } else {
-      // Detect bells rung on a new turn (deduplicated per note per turn).
       if (nextScreen === 'playing' && nextBells.length > 0 && nextTurn > prevTurnForBells) {
         const bellAtCoord = new Map(nextBells.map((b) => [`${b.x},${b.y}`, b]));
         const rungNotes = new Set();
@@ -565,25 +696,37 @@ export function createAudio(options = {}) {
 
   function setMuted(value) {
     muted = Boolean(value);
-    savePref(MUTE_KEY, muted);
+    saveBool(MUTE_KEY, muted);
     applyGainTargets(0.05);
   }
 
   function setMusicMuted(value) {
     musicMuted = Boolean(value);
-    savePref(MUSIC_MUTE_KEY, musicMuted);
+    saveBool(MUSIC_MUTE_KEY, musicMuted);
     applyGainTargets(0.08);
   }
 
   function setSfxMuted(value) {
     sfxMuted = Boolean(value);
-    savePref(SFX_MUTE_KEY, sfxMuted);
+    saveBool(SFX_MUTE_KEY, sfxMuted);
     applyGainTargets(0.04);
+  }
+
+  function setMusicVolume(value) {
+    musicVolume = Math.max(0, Math.min(1, Number(value) || 0));
+    saveNumber(MUSIC_VOL_KEY, musicVolume);
+    applyGainTargets(0.06);
+  }
+
+  function setSfxVolume(value) {
+    sfxVolume = Math.max(0, Math.min(1, Number(value) || 0));
+    saveNumber(SFX_VOL_KEY, sfxVolume);
+    applyGainTargets(0.06);
   }
 
   function setSpeechDucking(active) {
     speechDucking = Boolean(active);
-    applyGainTargets(speechDucking ? 0.08 : 0.25);
+    applyGainTargets(speechDucking ? 0.08 : 0.28);
   }
 
   function unlock() {
@@ -592,7 +735,6 @@ export function createAudio(options = {}) {
     if (!musicTimer && musicRunning) startAmbient();
   }
 
-  // Unlock smoothly on first pointer/key gesture (required by desktop & mobile browsers).
   const onFirstGesture = () => {
     unlock();
     window.removeEventListener('pointerdown', onFirstGesture);
@@ -607,23 +749,18 @@ export function createAudio(options = {}) {
     unlock,
     setMuted,
     isMuted: () => muted,
-    toggleMute() {
-      setMuted(!muted);
-      return muted;
-    },
+    toggleMute() { setMuted(!muted); return muted; },
     setMusicMuted,
     isMusicMuted: () => musicMuted,
-    toggleMusic() {
-      setMusicMuted(!musicMuted);
-      return musicMuted;
-    },
+    toggleMusic() { setMusicMuted(!musicMuted); return musicMuted; },
     setSfxMuted,
     isSfxMuted: () => sfxMuted,
+    toggleSfx() { setSfxMuted(!sfxMuted); return sfxMuted; },
+    setMusicVolume,
+    getMusicVolume: () => musicVolume,
+    setSfxVolume,
+    getSfxVolume: () => sfxVolume,
     setSpeechDucking,
-    toggleSfx() {
-      setSfxMuted(!sfxMuted);
-      return sfxMuted;
-    },
     startAmbient,
     stopAmbient,
     destroy() {
@@ -635,6 +772,10 @@ export function createAudio(options = {}) {
       }
       window.removeEventListener('pointerdown', onFirstGesture);
       window.removeEventListener('keydown', onFirstGesture);
+      if (windSource) {
+        try { windSource.stop(); } catch { /* ignore */ }
+        windSource = null;
+      }
       if (activeAudioInstance === controller) {
         activeAudioInstance = null;
       }
@@ -645,6 +786,9 @@ export function createAudio(options = {}) {
         musicGain = null;
         musicFilter = null;
         sfxGain = null;
+        reverbNode = null;
+        reverbReturn = null;
+        windGain = null;
       }
     },
   };

@@ -1,22 +1,24 @@
 /**
- * Echoes of Christmas — AI Santa Storyteller & Voice Module
+ * Echoes of Christmas — Santa Storyteller & Natural Voice Module
  *
- * Gives Santa a warm, funny, slightly worried, encouraging voice across every
- * level of Mistlewick.
+ * Priority order for Santa's voice:
+ *   1. Pre-recorded / pre-generated natural voice assets in
+ *      `./audio/santa/<clipKey>.mp3` (configurable via `voiceBaseUrl` /
+ *      `voiceManifest`). Zero API keys in browser code, zero network lag.
+ *   2. Optional browser `speechSynthesis` fallback — OFF by default so the game
+ *      never silently pretends a robotic OS voice is a natural recording.
+ *   3. Always displays crisp readable subtitles using the exact same script.
  *
- * Safety & Architecture:
- *   - NEVER stores or reads any AI API key in browser code.
- *   - Optional live AI calls only go to a server-side endpoint (`endpoint`),
- *     with strict timeouts, caching, and non-blocking fallback.
- *   - No backend endpoint is configured in this static repo yet, so verified
- *     prewritten dialogue is used reliably until a server endpoint is added.
- *   - Web Speech API voice uses the exact same text as the subtitle card,
- *     never overlaps multiple voices, and respects Voice On/Off preferences.
+ * Safety:
+ *   - No AI API keys ever exist in browser JavaScript.
+ *   - Optional live AI dialogue requests go strictly through a server endpoint.
  */
 
 import { getActiveAudio } from './audio.js';
 
 const VOICE_MUTE_KEY = 'echoes-of-christmas-santa-voice-muted';
+const VOICE_VOL_KEY = 'echoes-of-christmas-santa-voice-vol';
+const BROWSER_TTS_KEY = 'echoes-of-christmas-santa-browser-tts';
 
 // Shared live pose state so Canvas Santa, UI Santa portrait, and speech stay in sync.
 let sharedSantaPose = { pose: 'idle', until: 0 };
@@ -34,26 +36,40 @@ export function getSantaPose() {
   return sharedSantaPose.pose;
 }
 
-function loadVoiceMuted() {
+function loadBool(key, defaultVal = false) {
   try {
-    const sess = typeof window !== 'undefined' ? window.sessionStorage?.getItem(VOICE_MUTE_KEY) : null;
+    const sess = typeof window !== 'undefined' ? window.sessionStorage?.getItem(key) : null;
     if (sess === '1') return true;
     if (sess === '0') return false;
-    const local = typeof window !== 'undefined' ? window.localStorage?.getItem(VOICE_MUTE_KEY) : null;
-    return local === '1';
-  } catch {
-    return false;
-  }
+    const local = typeof window !== 'undefined' ? window.localStorage?.getItem(key) : null;
+    if (local === '1') return true;
+    if (local === '0') return false;
+  } catch { /* ignore */ }
+  return defaultVal;
 }
 
-function saveVoiceMuted(muted) {
-  const flag = muted ? '1' : '0';
+function saveBool(key, value) {
+  const flag = value ? '1' : '0';
+  try { window.sessionStorage?.setItem(key, flag); } catch { /* ignore */ }
+  try { window.localStorage?.setItem(key, flag); } catch { /* ignore */ }
+}
+
+function loadNumber(key, fallback) {
   try {
-    window.sessionStorage?.setItem(VOICE_MUTE_KEY, flag);
+    const raw = (typeof window !== 'undefined' && window.sessionStorage?.getItem(key))
+      ?? (typeof window !== 'undefined' && window.localStorage?.getItem(key));
+    const num = Number(raw);
+    if (raw !== null && raw !== undefined && Number.isFinite(num)) {
+      return Math.max(0, Math.min(1, num));
+    }
   } catch { /* ignore */ }
-  try {
-    window.localStorage?.setItem(VOICE_MUTE_KEY, flag);
-  } catch { /* ignore */ }
+  return fallback;
+}
+
+function saveNumber(key, value) {
+  const clamped = String(Math.max(0, Math.min(1, Number(value) || 0)).toFixed(2));
+  try { window.sessionStorage?.setItem(key, clamped); } catch { /* ignore */ }
+  try { window.localStorage?.setItem(key, clamped); } catch { /* ignore */ }
 }
 
 /**
@@ -140,6 +156,31 @@ export const SANTA_SCRIPTS = Object.freeze({
   },
 });
 
+/**
+ * Exact expected local voice filenames inside `public/audio/santa/`.
+ * Drop pre-recorded or TTS-generated natural MP3 files here to enable
+ * warm, instant, zero-latency Santa speech with no code changes.
+ */
+export const SANTA_VOICE_FILES = Object.freeze({
+  'title:intro': 'title-intro.mp3',
+  'intro:first-echo': 'first-echo-intro.mp3',
+  'hint:first-echo': 'first-echo-hint.mp3',
+  'victory:first-echo': 'first-echo-victory.mp3',
+  'intro:two-hands': 'two-hands-intro.mp3',
+  'hint:two-hands': 'two-hands-hint.mp3',
+  'victory:two-hands': 'two-hands-victory.mp3',
+  'intro:lantern-grove': 'lantern-grove-intro.mp3',
+  'hint:lantern-grove': 'lantern-grove-hint.mp3',
+  'victory:lantern-grove': 'lantern-grove-victory.mp3',
+  'intro:echo-choir': 'echo-choir-intro.mp3',
+  'hint:echo-choir': 'echo-choir-hint.mp3',
+  'encouragement:echo-choir:progressMelody1': 'echo-choir-note-c.mp3',
+  'encouragement:echo-choir:progressMelody2': 'echo-choir-note-g.mp3',
+  'encouragement:echo-choir:progressGate': 'echo-choir-gate.mp3',
+  'victory:echo-choir': 'echo-choir-victory.mp3',
+  'campaignVictory:victory': 'campaign-victory.mp3',
+});
+
 const LEVEL_ORDER = ['first-echo', 'two-hands', 'lantern-grove', 'echo-choir'];
 
 export function resolveLevelKey(levelId, levelIndex = 0) {
@@ -147,10 +188,6 @@ export function resolveLevelKey(levelId, levelIndex = 0) {
   return LEVEL_ORDER[levelIndex] || 'first-echo';
 }
 
-/**
- * Resolve the configured server-side AI endpoint, if any.
- * Never checks or exposes any API key.
- */
 export function resolveAiEndpoint(explicitEndpoint) {
   if (typeof explicitEndpoint === 'string' && explicitEndpoint.trim()) {
     return explicitEndpoint.trim();
@@ -163,27 +200,18 @@ export function resolveAiEndpoint(explicitEndpoint) {
   return '';
 }
 
-/**
- * Get verified fallback dialogue for a level & moment without any network call.
- */
 export function getFallbackDialogue({
   levelId = '',
   levelIndex = 0,
   type = 'intro',
   progressTag = '',
 } = {}) {
-  if (type === 'title') {
-    return SANTA_SCRIPTS.title.intro;
-  }
-  if (type === 'campaignVictory') {
-    return SANTA_SCRIPTS.victory.victory;
-  }
+  if (type === 'title') return SANTA_SCRIPTS.title.intro;
+  if (type === 'campaignVictory') return SANTA_SCRIPTS.victory.victory;
 
   const key = resolveLevelKey(levelId, levelIndex);
   const script = SANTA_SCRIPTS[key];
-  if (!script) {
-    return SANTA_SCRIPTS['first-echo'].intro;
-  }
+  if (!script) return SANTA_SCRIPTS['first-echo'].intro;
 
   if (type === 'hint') return script.hint;
   if (type === 'victory') return script.victory;
@@ -194,10 +222,6 @@ export function getFallbackDialogue({
   return script.intro;
 }
 
-/**
- * Basic guardrail check so an AI response never replaces Santa's story with
- * empty, overly long, or broken output.
- */
 function sanitizeAiLine(text) {
   if (typeof text !== 'string') return '';
   const cleaned = text.replace(/\s+/g, ' ').trim();
@@ -205,20 +229,27 @@ function sanitizeAiLine(text) {
   return cleaned;
 }
 
-/**
- * Create the Santa storyteller controller with caching, safe optional server AI
- * calls, and non-overlapping Web Speech voice output.
- */
 export function createSantaStoryteller(options = {}) {
   const endpoint = resolveAiEndpoint(options.aiEndpoint);
   const fetchImpl = options.fetch || (typeof globalThis.fetch === 'function' ? globalThis.fetch.bind(globalThis) : null);
   const timeoutMs = Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : 2500;
+  const voiceBaseUrl = options.voiceBaseUrl || './audio/santa/';
+  const voiceManifest = options.voiceManifest || SANTA_VOICE_FILES;
   const cache = new Map();
+  const missingClipKeys = new Set();
 
-  let voiceMuted = Boolean(options.voiceMuted ?? loadVoiceMuted());
+  let voiceMuted = Boolean(options.voiceMuted ?? loadBool(VOICE_MUTE_KEY, false));
+  let voiceVolume = options.voiceVolume ?? loadNumber(VOICE_VOL_KEY, 0.92);
+  // IMPORTANT: Browser speechSynthesis is OFF by default so we never silently
+  // play a robotic OS voice pretending it's a natural Santa recording.
+  let allowBrowserSpeech = Boolean(options.allowBrowserSpeech ?? loadBool(BROWSER_TTS_KEY, false));
+
   let currentLine = '';
-  let currentSource = 'script'; // 'script' | 'ai'
+  let currentClipKey = 'title:intro';
+  let currentSource = 'script';
+  let lastVoiceStatus = 'text-only'; // 'recorded' | 'browser-fallback' | 'text-only'
   let activeRequestId = 0;
+  let activeAudioEl = null;
   let speaking = false;
   let destroyed = false;
 
@@ -227,13 +258,17 @@ export function createSantaStoryteller(options = {}) {
     typeof window.speechSynthesis !== 'undefined' &&
     typeof window.SpeechSynthesisUtterance === 'function';
 
+  function hasHtmlAudio() {
+    return typeof Audio === 'function';
+  }
+
   function pickWarmVoice() {
     if (!hasSpeech()) return null;
     try {
       const voices = window.speechSynthesis.getVoices?.() || [];
       const en = voices.filter((v) => /^en/i.test(v.lang));
       const preferred = en.find((v) =>
-        /daniel|george|arthur|oliver|david|mark|google uk english male|samantha/i.test(v.name)
+        /daniel|george|arthur|oliver|natural|neural|google uk english male/i.test(v.name)
       );
       return preferred || en[0] || voices[0] || null;
     } catch {
@@ -244,60 +279,133 @@ export function createSantaStoryteller(options = {}) {
   function stopSpeaking() {
     speaking = false;
     getActiveAudio()?.setSpeechDucking?.(false);
-    if (!hasSpeech()) return;
-    try {
-      window.speechSynthesis.cancel();
-    } catch { /* ignore */ }
+    if (activeAudioEl) {
+      try {
+        activeAudioEl.pause();
+        activeAudioEl.currentTime = 0;
+      } catch { /* ignore */ }
+      activeAudioEl = null;
+    }
+    if (hasSpeech()) {
+      try { window.speechSynthesis.cancel(); } catch { /* ignore */ }
+    }
   }
 
-  function speak(text) {
-    const line = String(text ?? currentLine ?? '').trim();
-    if (!line || voiceMuted || destroyed || !hasSpeech()) return false;
-    stopSpeaking();
+  function finishSpeech() {
+    speaking = false;
+    getActiveAudio()?.setSpeechDucking?.(false);
+    const cur = getSantaPose();
+    if (cur === 'talking' || cur === 'pointing' || cur === 'thinking') {
+      setSantaPose('idle', 0);
+    }
+  }
+
+  function speakWithBrowserFallback(line) {
+    if (!allowBrowserSpeech || !hasSpeech()) {
+      lastVoiceStatus = 'text-only';
+      return false;
+    }
     try {
       const utter = new window.SpeechSynthesisUtterance(line);
       const voice = pickWarmVoice();
       if (voice) utter.voice = voice;
       utter.lang = voice?.lang || 'en-US';
-      utter.rate = 0.93;
-      utter.pitch = 0.88;
-      utter.volume = 0.92;
+      utter.rate = 0.94;
+      utter.pitch = 0.92;
+      utter.volume = voiceVolume;
       utter.onstart = () => {
         speaking = true;
+        lastVoiceStatus = 'browser-fallback';
         getActiveAudio()?.setSpeechDucking?.(true);
       };
-      utter.onend = () => {
-        speaking = false;
-        getActiveAudio()?.setSpeechDucking?.(false);
-        const cur = getSantaPose();
-        if (cur === 'talking' || cur === 'pointing' || cur === 'thinking') {
-          setSantaPose('idle', 0);
-        }
-      };
-      utter.onerror = () => {
-        speaking = false;
-        getActiveAudio()?.setSpeechDucking?.(false);
-        const cur = getSantaPose();
-        if (cur === 'talking') setSantaPose('idle', 0);
-      };
+      utter.onend = finishSpeech;
+      utter.onerror = finishSpeech;
       window.speechSynthesis.speak(utter);
+      lastVoiceStatus = 'browser-fallback';
       return true;
     } catch {
-      speaking = false;
+      finishSpeech();
+      lastVoiceStatus = 'text-only';
       return false;
     }
   }
 
+  /**
+   * Speak Santa's line using pre-recorded natural voice assets first.
+   * Falls back to optional browser speech ONLY if the player opted in.
+   */
+  function speak(text, clipKeyOverride) {
+    const line = String(text ?? currentLine ?? '').trim();
+    const clipKey = clipKeyOverride || currentClipKey;
+    if (!line || voiceMuted || destroyed) return false;
+    stopSpeaking();
+
+    const fileName = voiceManifest?.[clipKey];
+    if (fileName && hasHtmlAudio() && !missingClipKeys.has(clipKey)) {
+      try {
+        const url = `${voiceBaseUrl}${fileName}`;
+        const el = new Audio(url);
+        el.volume = voiceVolume;
+        el.preload = 'auto';
+        activeAudioEl = el;
+        el.onplay = () => {
+          speaking = true;
+          lastVoiceStatus = 'recorded';
+          getActiveAudio()?.setSpeechDucking?.(true);
+        };
+        el.onended = () => {
+          activeAudioEl = null;
+          finishSpeech();
+        };
+        el.onerror = () => {
+          missingClipKeys.add(clipKey);
+          activeAudioEl = null;
+          if (!speakWithBrowserFallback(line)) {
+            finishSpeech();
+          }
+        };
+        const p = el.play();
+        if (p && typeof p.catch === 'function') {
+          p.catch(() => {
+            // Autoplay blocked or missing file — remember & fall back gracefully.
+            activeAudioEl = null;
+            if (!speakWithBrowserFallback(line)) {
+              finishSpeech();
+            }
+          });
+        }
+        return true;
+      } catch {
+        missingClipKeys.add(clipKey);
+      }
+    }
+
+    return speakWithBrowserFallback(line);
+  }
+
   function setVoiceMuted(muted) {
     voiceMuted = Boolean(muted);
-    saveVoiceMuted(voiceMuted);
+    saveBool(VOICE_MUTE_KEY, voiceMuted);
     if (voiceMuted) stopSpeaking();
   }
 
-  /**
-   * Build the safe, factual context sent to the server AI endpoint.
-   * Contains only real level facts so the AI cannot invent puzzle rules.
-   */
+  function setVoiceVolume(volume) {
+    voiceVolume = Math.max(0, Math.min(1, Number(volume) || 0));
+    saveNumber(VOICE_VOL_KEY, voiceVolume);
+    if (activeAudioEl) {
+      activeAudioEl.volume = voiceVolume;
+    }
+  }
+
+  function setAllowBrowserSpeech(allowed) {
+    allowBrowserSpeech = Boolean(allowed);
+    saveBool(BROWSER_TTS_KEY, allowBrowserSpeech);
+    if (!allowBrowserSpeech && lastVoiceStatus === 'browser-fallback') {
+      stopSpeaking();
+      lastVoiceStatus = 'text-only';
+    }
+  }
+
   function buildPayload(context) {
     const key = resolveLevelKey(context.levelId, context.levelIndex);
     const script = SANTA_SCRIPTS[key];
@@ -322,18 +430,20 @@ export function createSantaStoryteller(options = {}) {
     };
   }
 
-  /**
-   * Request Santa dialogue immediately with guaranteed fallback text, then
-   * optionally refine it once from the secure backend endpoint (cached).
-   */
   async function requestDialogue(context, onUpdate) {
     const reqId = ++activeRequestId;
     const type = context.type || 'intro';
-    const key = resolveLevelKey(context.levelId, context.levelIndex);
+    const key = type === 'title'
+      ? 'intro'
+      : type === 'campaignVictory'
+        ? 'victory'
+        : resolveLevelKey(context.levelId, context.levelIndex);
     const progressTag = context.progressTag || '';
-    const cacheKey = `${type}:${key}:${progressTag}`;
+    const clipKey = progressTag ? `${type}:${key}:${progressTag}` : `${type}:${key}`;
+    const cacheKey = clipKey;
 
-    // Return cached line right away (never call AI repeatedly for the same moment).
+    currentClipKey = clipKey;
+
     if (cache.has(cacheKey)) {
       const cached = cache.get(cacheKey);
       currentLine = cached.text;
@@ -342,19 +452,17 @@ export function createSantaStoryteller(options = {}) {
       return cached;
     }
 
-    // Immediate verified fallback so gameplay is never blocked.
     const fallbackText = getFallbackDialogue({
       levelId: context.levelId,
       levelIndex: context.levelIndex,
       type,
       progressTag,
     });
-    const fallbackResult = { text: fallbackText, source: 'script', type, cacheKey };
+    const fallbackResult = { text: fallbackText, source: 'script', type, clipKey, cacheKey };
     currentLine = fallbackText;
     currentSource = 'script';
     if (typeof onUpdate === 'function') onUpdate(fallbackResult);
 
-    // If no secure server endpoint is configured, stop cleanly with fallback.
     if (!endpoint || !fetchImpl || destroyed) {
       cache.set(cacheKey, fallbackResult);
       return fallbackResult;
@@ -378,7 +486,7 @@ export function createSantaStoryteller(options = {}) {
         return fallbackResult;
       }
 
-      const aiResult = { text: aiText, source: 'ai', type, cacheKey };
+      const aiResult = { text: aiText, source: 'ai', type, clipKey, cacheKey };
       cache.set(cacheKey, aiResult);
       if (reqId === activeRequestId && !destroyed) {
         currentLine = aiText;
@@ -398,14 +506,16 @@ export function createSantaStoryteller(options = {}) {
     getFallbackDialogue,
     requestDialogue,
     speak,
-    replay: () => speak(currentLine),
+    replay: () => speak(currentLine, currentClipKey),
     stopSpeaking,
     setVoiceMuted,
     isVoiceMuted: () => voiceMuted,
-    toggleVoice() {
-      setVoiceMuted(!voiceMuted);
-      return voiceMuted;
-    },
+    toggleVoice() { setVoiceMuted(!voiceMuted); return voiceMuted; },
+    setVoiceVolume,
+    getVoiceVolume: () => voiceVolume,
+    setAllowBrowserSpeech,
+    isBrowserSpeechAllowed: () => allowBrowserSpeech,
+    getVoiceStatus: () => lastVoiceStatus,
     isSpeaking: () => speaking,
     getCurrentLine: () => currentLine,
     getCurrentSource: () => currentSource,

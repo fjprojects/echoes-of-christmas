@@ -263,12 +263,15 @@ export function createGameUI(root, options = {}) {
           <span class="eoc-stat-value" data-role="turn-count">0</span>
         </div>
 
-        <div class="eoc-glass eoc-echo-panel" data-tut="echoes" aria-label="Active echoes">
+        <div class="eoc-glass eoc-echo-panel" data-tut="echoes" aria-label="Recorded echoes">
           <div class="eoc-echo-header">
             <span class="eoc-stat-label">Echoes</span>
             <span class="eoc-stat-value" data-role="echo-count">0</span>
           </div>
-          <div class="eoc-echo-pips" data-role="echo-pips" aria-live="polite"></div>
+          <div class="eoc-echo-meta">
+            <span class="eoc-echo-goal" data-role="echo-goal">Need 1</span>
+            <div class="eoc-echo-pips" data-role="echo-pips" aria-live="polite"></div>
+          </div>
         </div>
 
         <div class="eoc-hud-actions">
@@ -362,6 +365,7 @@ export function createGameUI(root, options = {}) {
   const elObjective = root.querySelector('[data-role="objective"]');
   const elTurnCount = root.querySelector('[data-role="turn-count"]');
   const elEchoCount = root.querySelector('[data-role="echo-count"]');
+  const elEchoGoal = root.querySelector('[data-role="echo-goal"]');
   const elEchoPips = root.querySelector('[data-role="echo-pips"]');
   const elChoirIntro = root.querySelector('[data-role="choir-intro"]');
   const elMelodyBar = root.querySelector('[data-role="melody-bar"]');
@@ -499,7 +503,11 @@ export function createGameUI(root, options = {}) {
     const requiredSlots = Number.isInteger(state.minEchoes) && state.minEchoes >= 1
       ? state.minEchoes
       : (state.levelId === 'echo-choir' ? 1 : Math.max(1, meta.minEchoes ?? 1));
-    elEchoCount.textContent = `${echoes.length}/${requiredSlots}`;
+    // Show actual recorded echo count clearly (never confusing "4/1").
+    elEchoCount.textContent = String(echoes.length);
+    if (elEchoGoal) {
+      elEchoGoal.textContent = `Need ${requiredSlots}`;
+    }
 
     if (
       echoes.length !== lastEchoCount ||
@@ -659,6 +667,85 @@ export function createGameUI(root, options = {}) {
     `;
   }
 
+  function buildAudioSettingsOverlay() {
+    const active = getActiveAudio();
+    const musicOn = !musicMuted;
+    const sfxOn = !sfxMuted;
+    const voiceOn = !santa.isVoiceMuted();
+    const musicPct = Math.round((active?.getMusicVolume?.() ?? 0.72) * 100);
+    const sfxPct = Math.round((active?.getSfxVolume?.() ?? 0.85) * 100);
+    const voicePct = Math.round((santa.getVoiceVolume?.() ?? 0.92) * 100);
+    const browserFallback = santa.isBrowserSpeechAllowed?.() ?? false;
+    const voiceNote = browserFallback
+      ? 'Browser voice fallback is on. Add MP3 clips in public/audio/santa/ for a warm recorded Santa voice.'
+      : 'No recorded Santa MP3 clips found yet. Subtitles always show. Turn on browser fallback below only if you want to hear your device voice.';
+
+    return `
+      <div class="eoc-backdrop" data-action="close-modal">
+        <div class="eoc-dialog eoc-dialog-wide" role="dialog" aria-modal="true" aria-labelledby="eoc-audio-heading">
+          <div class="eoc-dialog-header">
+            <div>
+              <p class="eoc-kicker">Audio &amp; Voice Test</p>
+              <h2 id="eoc-audio-heading">Sound Settings</h2>
+            </div>
+            <button type="button" class="eoc-icon-btn" data-action="close-modal" aria-label="Close sound settings">✕</button>
+          </div>
+
+          <div class="eoc-mixer-grid">
+            <div class="eoc-mixer-row">
+              <button type="button" class="eoc-btn eoc-btn-ghost eoc-btn-sm eoc-audio-pill ${musicOn ? 'is-on' : 'is-off'}" data-action="toggle-music" aria-pressed="${musicOn ? 'true' : 'false'}">
+                Music: ${musicOn ? 'On' : 'Off'}
+              </button>
+              <input type="range" min="0" max="100" value="${musicPct}" data-vol="music" aria-label="Music volume" />
+              <span class="eoc-vol-val" data-vol-label="music">${musicPct}%</span>
+            </div>
+
+            <div class="eoc-mixer-row">
+              <button type="button" class="eoc-btn eoc-btn-ghost eoc-btn-sm eoc-audio-pill ${sfxOn ? 'is-on' : 'is-off'}" data-action="toggle-sfx" aria-pressed="${sfxOn ? 'true' : 'false'}">
+                Sound Effects: ${sfxOn ? 'On' : 'Off'}
+              </button>
+              <input type="range" min="0" max="100" value="${sfxPct}" data-vol="sfx" aria-label="Sound effects volume" />
+              <span class="eoc-vol-val" data-vol-label="sfx">${sfxPct}%</span>
+            </div>
+
+            <div class="eoc-mixer-row">
+              <button type="button" class="eoc-btn eoc-btn-ghost eoc-btn-sm eoc-audio-pill ${voiceOn ? 'is-on' : 'is-off'}" data-action="santa-voice" aria-pressed="${voiceOn ? 'true' : 'false'}">
+                Santa Voice: ${voiceOn ? 'On' : 'Off'}
+              </button>
+              <input type="range" min="0" max="100" value="${voicePct}" data-vol="voice" aria-label="Santa voice volume" />
+              <span class="eoc-vol-val" data-vol-label="voice">${voicePct}%</span>
+            </div>
+          </div>
+
+          <div class="eoc-voice-note">
+            <p>${escapeHtml(voiceNote)}</p>
+            <button type="button" class="eoc-btn eoc-btn-ghost eoc-btn-sm" data-action="toggle-browser-tts" aria-pressed="${browserFallback ? 'true' : 'false'}">
+              Browser Voice Fallback: ${browserFallback ? 'On' : 'Off'}
+            </button>
+          </div>
+
+          <div class="eoc-test-panel">
+            <p class="eoc-kicker">Test Sounds</p>
+            <div class="eoc-test-buttons">
+              <button type="button" class="eoc-btn eoc-btn-ghost eoc-btn-sm" data-test-sound="bell-c">C Bell</button>
+              <button type="button" class="eoc-btn eoc-btn-ghost eoc-btn-sm" data-test-sound="bell-g">G Bell</button>
+              <button type="button" class="eoc-btn eoc-btn-ghost eoc-btn-sm" data-test-sound="bell-e">E Bell</button>
+              <button type="button" class="eoc-btn eoc-btn-ghost eoc-btn-sm" data-test-sound="gate">Gate Open</button>
+              <button type="button" class="eoc-btn eoc-btn-ghost eoc-btn-sm" data-test-sound="lantern">Lantern</button>
+              <button type="button" class="eoc-btn eoc-btn-ghost eoc-btn-sm" data-test-sound="rewind">Rewind</button>
+              <button type="button" class="eoc-btn eoc-btn-ghost eoc-btn-sm" data-test-sound="victory">Victory Music</button>
+              <button type="button" class="eoc-btn eoc-btn-ghost eoc-btn-sm" data-test-sound="santa">Test Santa</button>
+            </div>
+          </div>
+
+          <div class="eoc-dialog-footer">
+            <button type="button" class="eoc-btn eoc-btn-primary" data-action="close-modal">Done</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
   function buildTitleOverlay() {
     return `
       <section class="eoc-title-screen" aria-label="Echoes of Christmas title screen">
@@ -676,6 +763,7 @@ export function createGameUI(root, options = {}) {
             <div class="eoc-title-secondary">
               <button type="button" class="eoc-btn eoc-btn-ghost" data-action="open-levels">Select Level</button>
               <button type="button" class="eoc-btn eoc-btn-ghost" data-action="open-instructions">How to Play</button>
+              <button type="button" class="eoc-btn eoc-btn-ghost" data-action="open-audio">Sound &amp; Voice</button>
               <button type="button" class="eoc-btn eoc-btn-ghost eoc-btn-icon-inline" data-action="mute" aria-pressed="${muted ? 'true' : 'false'}">
                 ${muted ? ICONS.soundOff : ICONS.soundOn}
                 <span>${muted ? 'Muted' : 'Sound On'}</span>
@@ -800,6 +888,7 @@ export function createGameUI(root, options = {}) {
             ${buildAudioToggleRow()}
             <button type="button" class="eoc-btn eoc-btn-ghost" data-action="restart">Restart Level</button>
             <button type="button" class="eoc-btn eoc-btn-ghost" data-action="open-levels">Select Level</button>
+            <button type="button" class="eoc-btn eoc-btn-ghost" data-action="open-audio">Sound &amp; Voice</button>
             <button type="button" class="eoc-btn eoc-btn-ghost" data-action="open-instructions">How to Play</button>
             <button type="button" class="eoc-btn eoc-btn-ghost" data-action="start-tutorial">Replay Tour</button>
             <button type="button" class="eoc-btn eoc-btn-ghost eoc-btn-icon-inline" data-action="copy-report">
@@ -898,6 +987,8 @@ export function createGameUI(root, options = {}) {
       html = buildLevelSelectOverlay();
     } else if (modalView === 'instructions') {
       html = buildInstructionsOverlay();
+    } else if (modalView === 'audio') {
+      html = buildAudioSettingsOverlay();
     } else if (state.screen === 'title') {
       html = buildTitleOverlay();
     } else if (state.screen === 'paused') {
@@ -1253,6 +1344,22 @@ export function createGameUI(root, options = {}) {
       return;
     }
 
+    const testBtn = e.target.closest('[data-test-sound]');
+    if (testBtn) {
+      const id = testBtn.getAttribute('data-test-sound');
+      const active = getActiveAudio();
+      active?.unlock?.();
+      if (id === 'bell-c') active?.play?.('bell', { note: 'C', actor: 0 });
+      else if (id === 'bell-g') active?.play?.('bell', { note: 'G', actor: 0 });
+      else if (id === 'bell-e') active?.play?.('bell', { note: 'E', actor: 0 });
+      else if (id === 'gate') active?.play?.('gateOpen');
+      else if (id === 'lantern') active?.play?.('lanternOn');
+      else if (id === 'rewind') active?.play?.('rewind');
+      else if (id === 'victory') active?.play?.('victory');
+      else if (id === 'santa') santa.speak(santa.getFallbackDialogue({ levelId: 'echo-choir', type: 'intro' }), 'intro:echo-choir');
+      return;
+    }
+
     const actionEl = e.target.closest('[data-action]');
     if (!actionEl) return;
     if (actionEl.hasAttribute('disabled')) return;
@@ -1278,6 +1385,15 @@ export function createGameUI(root, options = {}) {
       case 'open-instructions':
         modalView = 'instructions';
         renderHud();
+        renderOverlay();
+        break;
+      case 'open-audio':
+        modalView = 'audio';
+        renderHud();
+        renderOverlay();
+        break;
+      case 'toggle-browser-tts':
+        santa.setAllowBrowserSpeech(!santa.isBrowserSpeechAllowed());
         renderOverlay();
         break;
       case 'close-modal':
@@ -1442,7 +1558,21 @@ export function createGameUI(root, options = {}) {
     }
   };
 
+  const onInput = (e) => {
+    const slider = e.target.closest('[data-vol]');
+    if (!slider) return;
+    const channel = slider.getAttribute('data-vol');
+    const pct = Math.max(0, Math.min(100, Number(slider.value) || 0));
+    const active = getActiveAudio();
+    if (channel === 'music') active?.setMusicVolume?.(pct / 100);
+    else if (channel === 'sfx') active?.setSfxVolume?.(pct / 100);
+    else if (channel === 'voice') santa.setVoiceVolume(pct / 100);
+    const label = elOverlayHost.querySelector(`[data-vol-label="${channel}"]`);
+    if (label) label.textContent = `${pct}%`;
+  };
+
   root.addEventListener('click', onClick);
+  root.addEventListener('input', onInput);
   window.addEventListener('keydown', onKeyDown);
 
   // Initial render
@@ -1480,6 +1610,7 @@ export function createGameUI(root, options = {}) {
       }
       keyHighlightTimers.clear();
       root.removeEventListener('click', onClick);
+      root.removeEventListener('input', onInput);
       window.removeEventListener('keydown', onKeyDown);
       autoAnimateControllers = [];
       root.innerHTML = '';
