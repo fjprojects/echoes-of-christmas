@@ -3,6 +3,7 @@ Provider-independent LLM adapter (Groq, OpenAI, or verified script fallback)
 with optional Langfuse observability hooks (never sends personal player data).
 """
 import json
+import logging
 import os
 import re
 from typing import Optional
@@ -10,6 +11,18 @@ from typing import Optional
 from django.conf import settings
 
 from .schemas import MoodType
+
+logger = logging.getLogger("apps.santa_ai.providers")
+
+
+def _sanitize_error(exc: Exception, secret: str = "") -> str:
+    """Return a concise, secret-safe error message for server logs."""
+    msg = str(exc) or exc.__class__.__name__
+    if secret and len(secret) >= 6:
+        msg = msg.replace(secret, "[REDACTED]")
+    msg = re.sub(r"(gsk_|sk-|AIza)[A-Za-z0-9_\-]{8,}", "[REDACTED]", msg)
+    msg = re.sub(r"\s+", " ", msg).strip()
+    return msg[:300]
 
 
 def _create_langfuse_trace(name: str, metadata: dict):
@@ -53,14 +66,16 @@ def _safe_extract_json(raw: str) -> Optional[dict]:
 
 def _call_groq(system_prompt: str, user_prompt: str) -> Optional[dict]:
     api_key = settings.GROQ_API_KEY
+    model = settings.GROQ_MODEL
     if not api_key:
+        logger.debug("Skipping provider=groq model=%s: GROQ_API_KEY not configured", model)
         return None
     try:
         from groq import Groq
 
         client = Groq(api_key=api_key, timeout=settings.LLM_TIMEOUT_SECONDS)
         completion = client.chat.completions.create(
-            model=settings.GROQ_MODEL,
+            model=model,
             messages=[
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
@@ -69,22 +84,39 @@ def _call_groq(system_prompt: str, user_prompt: str) -> Optional[dict]:
             max_tokens=settings.LLM_MAX_TOKENS,
             response_format={"type": "json_object"},
         )
-        content = completion.choices[0].message.content or ""
-        return _safe_extract_json(content)
-    except Exception:
+        choice = completion.choices[0]
+        content = choice.message.content or ""
+        parsed = _safe_extract_json(content)
+        if parsed is None:
+            logger.warning(
+                "Santa LLM invalid JSON response provider=groq model=%s finish_reason=%s content_len=%d",
+                model,
+                getattr(choice, "finish_reason", "unknown"),
+                len(content),
+            )
+        return parsed
+    except Exception as exc:
+        logger.warning(
+            "Santa LLM error provider=groq model=%s exc_type=%s message=%s",
+            model,
+            type(exc).__name__,
+            _sanitize_error(exc, api_key),
+        )
         return None
 
 
 def _call_openai(system_prompt: str, user_prompt: str) -> Optional[dict]:
     api_key = settings.OPENAI_API_KEY
+    model = settings.OPENAI_MODEL
     if not api_key:
+        logger.debug("Skipping provider=openai model=%s: OPENAI_API_KEY not configured", model)
         return None
     try:
         from openai import OpenAI
 
         client = OpenAI(api_key=api_key, timeout=settings.LLM_TIMEOUT_SECONDS)
         completion = client.chat.completions.create(
-            model=settings.OPENAI_MODEL,
+            model=model,
             messages=[
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
@@ -93,9 +125,24 @@ def _call_openai(system_prompt: str, user_prompt: str) -> Optional[dict]:
             max_tokens=settings.LLM_MAX_TOKENS,
             response_format={"type": "json_object"},
         )
-        content = completion.choices[0].message.content or ""
-        return _safe_extract_json(content)
-    except Exception:
+        choice = completion.choices[0]
+        content = choice.message.content or ""
+        parsed = _safe_extract_json(content)
+        if parsed is None:
+            logger.warning(
+                "Santa LLM invalid JSON response provider=openai model=%s finish_reason=%s content_len=%d",
+                model,
+                getattr(choice, "finish_reason", "unknown"),
+                len(content),
+            )
+        return parsed
+    except Exception as exc:
+        logger.warning(
+            "Santa LLM error provider=openai model=%s exc_type=%s message=%s",
+            model,
+            type(exc).__name__,
+            _sanitize_error(exc, api_key),
+        )
         return None
 
 
@@ -143,5 +190,11 @@ def generate_santa_reply(
                 except Exception:
                     pass
             return raw_text, mood, provider
+        logger.warning(
+            "Santa LLM reply rejected by length check provider=%s model=%s text_len=%d",
+            provider,
+            settings.GROQ_MODEL if provider == "groq" else settings.OPENAI_MODEL,
+            len(raw_text),
+        )
 
     return fallback_text, fallback_mood, "script-fallback"
