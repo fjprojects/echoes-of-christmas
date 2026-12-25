@@ -1949,20 +1949,30 @@ html[data-reduced-motion='true'] *::after {
   flex-wrap: wrap;
 }
 
-.eoc-chat-form input[type='text'] {
+.eoc-chat-form input[type='text'],
+.eoc-chat-form textarea {
   flex: 1 1 200px;
   min-width: 0;
   padding: 10px 14px;
-  border-radius: 999px;
+  border-radius: 18px;
   border: 1px solid rgba(214, 232, 255, 0.28);
   background: rgba(7, 15, 32, 0.84);
   color: var(--eoc-text);
+  font-family: inherit;
   font-size: 0.90rem;
+  line-height: 1.38;
+  resize: none;
 }
 
-.eoc-chat-form input[type='text']:focus-visible {
+.eoc-chat-form input[type='text']:focus-visible,
+.eoc-chat-form textarea:focus-visible {
   outline: 2px solid var(--eoc-gold-bright);
   outline-offset: 2px;
+}
+
+.eoc-chat-msg.is-loading p {
+  color: var(--eoc-text-dim);
+  font-style: italic;
 }
 
 @media (max-width: 560px) {

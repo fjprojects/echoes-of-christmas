@@ -586,7 +586,7 @@ export function createGameUI(root, options = {}) {
   function renderHud() {
     const showHud = state.screen === 'playing' || state.screen === 'paused';
     elHud.classList.toggle('is-visible', showHud);
-    elBottom.classList.toggle('is-visible', showHud && !modalView);
+    elBottom.classList.toggle('is-visible', showHud && !modalView && !santaChatOpen);
 
     const levelNum = (state.levelIndex ?? 0) + 1;
     const meta = levels[state.levelIndex] || {};
@@ -1234,6 +1234,25 @@ export function createGameUI(root, options = {}) {
     `;
   }
 
+  function isEditableTarget(el) {
+    if (!el || typeof el.closest !== 'function') return false;
+    if (el.closest('input, textarea, select')) return true;
+    return Boolean(
+      el.closest('[contenteditable=""], [contenteditable="true"], [contenteditable="plaintext-only"]'),
+    );
+  }
+
+  function focusSantaChatInput() {
+    const input = elOverlayHost.querySelector('[data-role="santa-chat-input"]');
+    if (input && !input.disabled && typeof input.focus === 'function') {
+      input.focus();
+    }
+    const log = elOverlayHost.querySelector('[data-role="santa-chat-log"]');
+    if (log) {
+      log.scrollTop = log.scrollHeight;
+    }
+  }
+
   function buildSantaChatOverlay() {
     const hasSpeechInput = typeof window !== 'undefined'
       && Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
@@ -1245,6 +1264,9 @@ export function createGameUI(root, options = {}) {
             <p>${escapeHtml(m.text)}</p>
           </div>
         `).join('');
+    const pendingHtml = santaChatPending
+      ? '<div class="eoc-chat-msg is-santa is-loading" role="status"><strong>Santa</strong><p>Thinking...</p></div>'
+      : '';
 
     return `
       <div class="eoc-backdrop" data-action="close-santa-chat">
@@ -1266,24 +1288,25 @@ export function createGameUI(root, options = {}) {
             `).join('')}
           </div>
 
-          <div class="eoc-chat-log" data-role="santa-chat-log" aria-live="polite">${msgsHtml}</div>
+          <div class="eoc-chat-log" data-role="santa-chat-log" aria-live="polite">${msgsHtml}${pendingHtml}</div>
 
           <form class="eoc-chat-form" data-role="santa-chat-form">
-            <input
-              type="text"
+            <textarea
               name="question"
+              data-role="santa-chat-input"
+              rows="1"
               maxlength="320"
               placeholder="${santaChatPending ? 'Santa is thinking...' : 'Ask Santa a question...'}"
               aria-label="Question for Santa"
               ${santaChatPending ? 'disabled' : ''}
-            />
+            ></textarea>
             ${hasSpeechInput ? `
               <button type="button" class="eoc-btn eoc-btn-ghost eoc-btn-sm ${santaMicActive ? 'is-on' : ''}" data-action="santa-mic" aria-pressed="${santaMicActive ? 'true' : 'false'}" title="Ask with your microphone">
                 ${santaMicActive ? 'Stop Mic' : 'Mic'}
               </button>
             ` : ''}
             <button type="submit" class="eoc-btn eoc-btn-primary eoc-btn-sm" ${santaChatPending ? 'disabled' : ''}>
-              ${santaChatPending ? '...' : 'Ask'}
+              ${santaChatPending ? 'Thinking...' : 'Ask'}
             </button>
           </form>
         </div>
@@ -1344,6 +1367,9 @@ export function createGameUI(root, options = {}) {
     setSantaPose('talking', 3200);
     renderOverlay();
     renderSantaCard();
+    if (santaChatOpen) {
+      focusSantaChatInput();
+    }
   }
 
   function stopMicRecognition() {
@@ -1867,6 +1893,7 @@ export function createGameUI(root, options = {}) {
         if (!santaChatOpen) stopMicRecognition();
         renderHud();
         renderOverlay();
+        if (santaChatOpen) focusSantaChatInput();
         break;
       case 'close-santa-chat':
         santaChatOpen = false;
@@ -2047,11 +2074,48 @@ export function createGameUI(root, options = {}) {
   // Visual press feedback on the compact keycap strip
   const onKeyDown = (e) => {
     const k = e.key.toLowerCase();
+    const typing = isEditableTarget(e.target) || isEditableTarget(document.activeElement);
+
+    if (k === 'escape' && santaChatOpen) {
+      e.preventDefault();
+      santaChatOpen = false;
+      stopMicRecognition();
+      renderHud();
+      renderOverlay();
+      return;
+    }
+
+    if (k === 'escape' && modalView) {
+      e.preventDefault();
+      modalView = null;
+      renderHud();
+      renderOverlay();
+      return;
+    }
+
+    // Never handle or flash gameplay shortcuts while typing or inside a modal dialog.
+    if (typing || santaChatOpen || modalView) {
+      if (
+        k === 'enter'
+        && !e.shiftKey
+        && !e.isComposing
+        && santaChatOpen
+        && e.target?.matches?.('[data-role="santa-chat-input"]')
+      ) {
+        e.preventDefault();
+        const input = e.target;
+        const q = input.value || '';
+        input.value = '';
+        void submitSantaQuestion(q);
+      }
+      return;
+    }
+
     if (k === 'm') {
       flashKeyIndicator('mute');
       return;
     }
-    if (state.screen === 'playing' && !modalView) {
+    if (state.screen === 'playing') {
       if (k === 'w' || k === 'a' || k === 's' || k === 'd' || e.key.startsWith('Arrow')) flashKeyIndicator('move');
       else if (k === ' ') flashKeyIndicator('wait');
       else if (k === 'r') {
@@ -2059,12 +2123,6 @@ export function createGameUI(root, options = {}) {
       } else if (k === 'backspace') flashKeyIndicator('restart');
       else if (k === 'h') flashKeyIndicator('hint');
       else if (k === 'escape') flashKeyIndicator('pause');
-      return;
-    }
-    if (k === 'escape' && modalView) {
-      modalView = null;
-      renderHud();
-      renderOverlay();
     }
   };
 
@@ -2085,7 +2143,7 @@ export function createGameUI(root, options = {}) {
     const form = e.target.closest('[data-role="santa-chat-form"]');
     if (!form) return;
     e.preventDefault();
-    const input = form.querySelector('input[name="question"]');
+    const input = form.querySelector('[data-role="santa-chat-input"], input[name="question"], textarea[name="question"]');
     const q = input?.value || '';
     if (input) input.value = '';
     void submitSantaQuestion(q);

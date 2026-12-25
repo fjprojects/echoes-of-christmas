@@ -314,8 +314,22 @@ function isTutorialOpen() {
 
 function hasModalOpen() {
   return Boolean(
-    uiRoot.querySelector('#eoc-levels-heading, #eoc-rules-heading'),
+    uiRoot.querySelector(
+      '#eoc-levels-heading, #eoc-rules-heading, #eoc-audio-heading, #eoc-restart-heading, #eoc-choice-heading, #eoc-chat-heading',
+    ),
   );
+}
+
+function isEditableElement(el) {
+  if (!(el instanceof Element)) return false;
+  if (el.closest('input, textarea, select')) return true;
+  return Boolean(
+    el.closest('[contenteditable=""], [contenteditable="true"], [contenteditable="plaintext-only"]'),
+  );
+}
+
+function isTypingInField(event) {
+  return isEditableElement(event?.target) || isEditableElement(document.activeElement);
 }
 
 function isButtonFocused() {
@@ -342,18 +356,19 @@ function onKeyDown(event) {
 
   if (isTutorialOpen()) return;
 
+  // Never steal keystrokes while the player is typing in an input/textarea/select/contenteditable
+  // or while a dialog modal (such as Ask Santa, Settings, or Level Select) is open.
+  if (isTypingInField(event) || hasModalOpen()) return;
+
   const lower = key.toLowerCase();
 
-  // Mute is available on every screen.
+  // Mute is available on every screen outside text fields and modals.
   if (lower === 'm') {
     event.preventDefault();
     const muted = audio.toggleMute();
     ui.setMuted(muted);
     return;
   }
-
-  // Let the presentation layer close its own modals.
-  if (hasModalOpen()) return;
 
   switch (controller.phase) {
     case PHASES.TITLE:
