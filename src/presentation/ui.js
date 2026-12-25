@@ -19,6 +19,71 @@ import {
 } from './buildInfo.js';
 
 const TUTORIAL_STORAGE_KEY = 'echoes-of-christmas-tutorial-seen';
+const PROGRESS_STORAGE_KEY = 'echoes-of-christmas-progress';
+const REDUCED_MOTION_KEY = 'echoes-of-christmas-reduced-motion';
+
+function loadSavedProgress() {
+  try {
+    const raw = typeof window !== 'undefined' ? window.localStorage?.getItem(PROGRESS_STORAGE_KEY) : null;
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return null;
+    const levelIndex = Number.isInteger(parsed.levelIndex) ? Math.max(0, parsed.levelIndex) : 0;
+    const completedLevels = Array.isArray(parsed.completedLevels) ? parsed.completedLevels : [];
+    const hasProgress = Boolean(parsed.hasProgress || completedLevels.length > 0 || levelIndex > 0 || (parsed.turn ?? 0) > 0 || (parsed.echoCount ?? 0) > 0);
+    if (!hasProgress) return null;
+    return {
+      levelIndex,
+      completedLevels,
+      turn: Number(parsed.turn ?? 0),
+      echoCount: Number(parsed.echoCount ?? 0),
+      levelName: typeof parsed.levelName === 'string' ? parsed.levelName : '',
+    };
+  } catch {
+    return null;
+  }
+}
+
+function saveProgressData(data) {
+  try {
+    if (typeof window !== 'undefined') {
+      window.localStorage?.setItem(PROGRESS_STORAGE_KEY, JSON.stringify({ ...data, hasProgress: true }));
+    }
+  } catch { /* ignore */ }
+}
+
+function clearSavedProgress() {
+  try {
+    if (typeof window !== 'undefined') {
+      window.localStorage?.removeItem(PROGRESS_STORAGE_KEY);
+    }
+  } catch { /* ignore */ }
+}
+
+function loadReducedMotionPref() {
+  try {
+    if (typeof window === 'undefined') return false;
+    const raw = window.localStorage?.getItem(REDUCED_MOTION_KEY);
+    if (raw === '1') return true;
+    if (raw === '0') return false;
+    return Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
+  } catch {
+    return false;
+  }
+}
+
+function applyReducedMotionPref(value) {
+  const enabled = Boolean(value);
+  try {
+    if (typeof window !== 'undefined') {
+      window.localStorage?.setItem(REDUCED_MOTION_KEY, enabled ? '1' : '0');
+      window.dispatchEvent(new CustomEvent('eoc:reduced-motion', { detail: { reducedMotion: enabled } }));
+    }
+    if (typeof document !== 'undefined') {
+      document.documentElement.dataset.reducedMotion = enabled ? 'true' : 'false';
+    }
+  } catch { /* ignore */ }
+}
 
 const ICONS = {
   star: `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2l2.4 6.6L21 11l-6.6 2.4L12 20l-2.4-6.6L3 11l6.6-2.4L12 2z"/></svg>`,
@@ -214,7 +279,10 @@ export function createGameUI(root, options = {}) {
     melodyProgress: 0,
     stats: { totalTurns: 0, totalEchoes: 0, completedLevels: [] },
   };
-  let modalView = null; // null | 'levelSelect' | 'instructions'
+  let modalView = null; // null | 'levelSelect' | 'instructions' | 'audio' | 'confirmRestart' | 'playChoice'
+  let reducedMotion = loadReducedMotionPref();
+  applyReducedMotionPref(reducedMotion);
+  let savedProgress = loadSavedProgress();
   let muted = !!options.muted;
   let musicMuted = Boolean(options.musicMuted ?? getActiveAudio()?.isMusicMuted?.() ?? false);
   let sfxMuted = Boolean(options.sfxMuted ?? getActiveAudio()?.isSfxMuted?.() ?? false);
@@ -672,7 +740,7 @@ export function createGameUI(root, options = {}) {
     const musicOn = !musicMuted;
     const sfxOn = !sfxMuted;
     const voiceOn = !santa.isVoiceMuted();
-    const musicPct = Math.round((active?.getMusicVolume?.() ?? 0.72) * 100);
+    const musicPct = Math.round((active?.getMusicVolume?.() ?? 0.65) * 100);
     const sfxPct = Math.round((active?.getSfxVolume?.() ?? 0.85) * 100);
     const voicePct = Math.round((santa.getVoiceVolume?.() ?? 0.92) * 100);
     const browserFallback = santa.isBrowserSpeechAllowed?.() ?? false;
@@ -685,10 +753,10 @@ export function createGameUI(root, options = {}) {
         <div class="eoc-dialog eoc-dialog-wide" role="dialog" aria-modal="true" aria-labelledby="eoc-audio-heading">
           <div class="eoc-dialog-header">
             <div>
-              <p class="eoc-kicker">Audio &amp; Voice Test</p>
-              <h2 id="eoc-audio-heading">Sound Settings</h2>
+              <p class="eoc-kicker">Audio, Voice &amp; Motion</p>
+              <h2 id="eoc-audio-heading">Settings</h2>
             </div>
-            <button type="button" class="eoc-icon-btn" data-action="close-modal" aria-label="Close sound settings">✕</button>
+            <button type="button" class="eoc-icon-btn" data-action="close-modal" aria-label="Close settings">✕</button>
           </div>
 
           <div class="eoc-mixer-grid">
@@ -718,6 +786,13 @@ export function createGameUI(root, options = {}) {
           </div>
 
           <div class="eoc-voice-note">
+            <p><strong>Reduced Motion:</strong> Turn this on for calmer snow, lights, and Santa movement.</p>
+            <button type="button" class="eoc-btn eoc-btn-ghost eoc-btn-sm ${reducedMotion ? 'is-on' : 'is-off'}" data-action="toggle-reduced-motion" aria-pressed="${reducedMotion ? 'true' : 'false'}">
+              Reduced Motion: ${reducedMotion ? 'On' : 'Off'}
+            </button>
+          </div>
+
+          <div class="eoc-voice-note">
             <p>${escapeHtml(voiceNote)}</p>
             <button type="button" class="eoc-btn eoc-btn-ghost eoc-btn-sm" data-action="toggle-browser-tts" aria-pressed="${browserFallback ? 'true' : 'false'}">
               Browser Voice Fallback: ${browserFallback ? 'On' : 'Off'}
@@ -733,7 +808,7 @@ export function createGameUI(root, options = {}) {
               <button type="button" class="eoc-btn eoc-btn-ghost eoc-btn-sm" data-test-sound="gate">Gate Open</button>
               <button type="button" class="eoc-btn eoc-btn-ghost eoc-btn-sm" data-test-sound="lantern">Lantern</button>
               <button type="button" class="eoc-btn eoc-btn-ghost eoc-btn-sm" data-test-sound="rewind">Rewind</button>
-              <button type="button" class="eoc-btn eoc-btn-ghost eoc-btn-sm" data-test-sound="victory">Victory Music</button>
+              <button type="button" class="eoc-btn eoc-btn-ghost eoc-btn-sm" data-test-sound="victory">Victory Chime</button>
               <button type="button" class="eoc-btn eoc-btn-ghost eoc-btn-sm" data-test-sound="santa">Test Santa</button>
             </div>
           </div>
@@ -746,34 +821,80 @@ export function createGameUI(root, options = {}) {
     `;
   }
 
-  function buildTitleOverlay() {
+  function buildConfirmRestartOverlay() {
     return `
-      <section class="eoc-title-screen" aria-label="Echoes of Christmas title screen">
-        <div class="eoc-title-card">
-          <div class="eoc-emblem" aria-hidden="true">${ICONS.star}</div>
-          <p class="eoc-eyebrow">A Christmas Puzzle Game</p>
-          <h1 class="eoc-title">Echoes of<br><span>Christmas</span></h1>
-          <p class="eoc-tagline">You cannot be in two places at once.<br>Be in more.</p>
+      <div class="eoc-backdrop" data-action="close-modal">
+        <div class="eoc-dialog eoc-dialog-celebrate" role="dialog" aria-modal="true" aria-labelledby="eoc-restart-heading">
+          <p class="eoc-kicker">Restart Game</p>
+          <h2 id="eoc-restart-heading">Start a new Christmas journey?</h2>
+          <p class="eoc-dialog-copy">Your saved game progress and echoes will be cleared.</p>
+          <div class="eoc-dialog-footer">
+            <button type="button" class="eoc-btn eoc-btn-ghost" data-action="close-modal">Go Back</button>
+            <button type="button" class="eoc-btn eoc-btn-primary" data-action="confirm-restart-game">Start New Game</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
 
-          <div class="eoc-title-actions">
-            ${buildSantaInlineBox()}
-            <button type="button" class="eoc-btn eoc-btn-primary" data-action="play">
-              <span>Play</span>
-            </button>
-            <div class="eoc-title-secondary">
-              <button type="button" class="eoc-btn eoc-btn-ghost" data-action="open-levels">Select Level</button>
-              <button type="button" class="eoc-btn eoc-btn-ghost" data-action="open-instructions">How to Play</button>
-              <button type="button" class="eoc-btn eoc-btn-ghost" data-action="open-audio">Sound &amp; Voice</button>
-              <button type="button" class="eoc-btn eoc-btn-ghost eoc-btn-icon-inline" data-action="mute" aria-pressed="${muted ? 'true' : 'false'}">
-                ${muted ? ICONS.soundOff : ICONS.soundOn}
-                <span>${muted ? 'Muted' : 'Sound On'}</span>
-              </button>
-            </div>
-            ${buildAudioToggleRow()}
+  function buildPlayChoiceOverlay() {
+    const lvlNum = Math.min(levels.length || 4, (savedProgress?.levelIndex ?? 0) + 1);
+    const savedName = savedProgress?.levelName || levels[savedProgress?.levelIndex ?? 0]?.name || `Level ${lvlNum}`;
+    return `
+      <div class="eoc-backdrop" data-action="close-modal">
+        <div class="eoc-dialog eoc-dialog-celebrate" role="dialog" aria-modal="true" aria-labelledby="eoc-choice-heading">
+          <p class="eoc-kicker">Saved Progress Found</p>
+          <h2 id="eoc-choice-heading">Welcome Back!</h2>
+          <p class="eoc-dialog-copy">You were at Level ${lvlNum}: ${escapeHtml(savedName)}. Would you like to continue or start fresh?</p>
+          <div class="eoc-menu-stack">
+            <button type="button" class="eoc-btn eoc-btn-primary" data-action="continue-game">Continue Level ${lvlNum}</button>
+            <button type="button" class="eoc-btn eoc-btn-ghost" data-action="ask-restart-game">Start Fresh</button>
+            <button type="button" class="eoc-btn eoc-btn-ghost" data-action="close-modal">Go Back</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  function buildTitleOverlay() {
+    const hasSave = Boolean(savedProgress);
+    const savedLvlNum = hasSave ? (savedProgress.levelIndex ?? 0) + 1 : 1;
+    const greeting = 'Ho, ho, ho! Welcome back! The village is waiting for you.';
+    const musicOn = !muted && !musicMuted;
+
+    return `
+      <section class="eoc-dashboard" aria-label="Echoes of Christmas home dashboard">
+        <div class="eoc-dash-top">
+          <div class="eoc-dash-proto">${buildProtoBadgeHtml(protoLabel, buildId)}</div>
+          <button type="button" class="eoc-icon-btn eoc-dash-sound" data-action="toggle-music" aria-pressed="${musicOn ? 'true' : 'false'}" aria-label="${musicOn ? 'Turn music off' : 'Turn music on'}" title="Music ${musicOn ? 'On' : 'Off'}">
+            ${musicOn ? ICONS.soundOn : ICONS.soundOff}
+          </button>
+        </div>
+
+        <div class="eoc-dash-panel">
+          <div class="eoc-dash-emblem" aria-hidden="true">${ICONS.star}</div>
+          <p class="eoc-eyebrow">Mistlewick Winter Adventure</p>
+          <h1 class="eoc-title eoc-dash-title">Echoes of<br><span>Christmas</span></h1>
+          <p class="eoc-dash-subtitle">A magical journey through Mistlewick</p>
+
+          <div class="eoc-dash-santa-note" aria-label="Message from Santa">
+            <div class="eoc-santa-avatar pose-happy">${ICONS.santa}</div>
+            <p>“${escapeHtml(greeting)}”</p>
           </div>
 
-          <div class="eoc-card-footer-meta">
-            ${buildProtoBadgeHtml(protoLabel, buildId)}
+          <div class="eoc-dash-buttons">
+            <button type="button" class="eoc-btn eoc-btn-primary eoc-dash-play" data-action="play-dashboard">
+              Play Game
+            </button>
+            <button type="button" class="eoc-btn eoc-btn-gold-outline" data-action="continue-game" ${hasSave ? '' : 'disabled aria-disabled="true"'}>
+              ${hasSave ? `Continue (Level ${savedLvlNum})` : 'Continue'}
+            </button>
+            <div class="eoc-dash-sub-grid">
+              <button type="button" class="eoc-btn eoc-btn-ghost eoc-btn-sm" data-action="open-levels">Select Level</button>
+              <button type="button" class="eoc-btn eoc-btn-ghost eoc-btn-sm" data-action="open-instructions">How to Play</button>
+              <button type="button" class="eoc-btn eoc-btn-ghost eoc-btn-sm" data-action="open-audio">Settings</button>
+              <button type="button" class="eoc-btn eoc-btn-ghost eoc-btn-sm" data-action="ask-restart-game">Restart Game</button>
+            </div>
           </div>
         </div>
       </section>
@@ -863,6 +984,10 @@ export function createGameUI(root, options = {}) {
             </article>
           </div>
 
+          <div class="eoc-voice-note eoc-example-box">
+            <p><strong>Simple example:</strong> Walk onto plate A to open a gate. Press <kbd>R</kbd> to rewind. Now your glowing echo walks to plate A and holds it open while you walk straight through to the Christmas tree!</p>
+          </div>
+
           <div class="eoc-dialog-footer">
             <button type="button" class="eoc-btn eoc-btn-ghost" data-action="start-tutorial">Start Tour</button>
             <button type="button" class="eoc-btn eoc-btn-primary" data-action="close-modal">Got It</button>
@@ -888,7 +1013,7 @@ export function createGameUI(root, options = {}) {
             ${buildAudioToggleRow()}
             <button type="button" class="eoc-btn eoc-btn-ghost" data-action="restart">Restart Level</button>
             <button type="button" class="eoc-btn eoc-btn-ghost" data-action="open-levels">Select Level</button>
-            <button type="button" class="eoc-btn eoc-btn-ghost" data-action="open-audio">Sound &amp; Voice</button>
+            <button type="button" class="eoc-btn eoc-btn-ghost" data-action="open-audio">Settings</button>
             <button type="button" class="eoc-btn eoc-btn-ghost" data-action="open-instructions">How to Play</button>
             <button type="button" class="eoc-btn eoc-btn-ghost" data-action="start-tutorial">Replay Tour</button>
             <button type="button" class="eoc-btn eoc-btn-ghost eoc-btn-icon-inline" data-action="copy-report">
@@ -896,7 +1021,7 @@ export function createGameUI(root, options = {}) {
               <span>Copy Run Report</span>
             </button>
             ${buildCopyFeedbackMarkup()}
-            <button type="button" class="eoc-btn eoc-btn-ghost" data-action="title">Back to Title</button>
+            <button type="button" class="eoc-btn eoc-btn-ghost" data-action="title">Dashboard</button>
           </div>
           <div class="eoc-card-footer-meta">
             ${buildProtoBadgeHtml(protoLabel, buildId)}
@@ -968,7 +1093,7 @@ export function createGameUI(root, options = {}) {
               ${ICONS.copy}
               <span>Copy Run Report</span>
             </button>
-            <button type="button" class="eoc-btn eoc-btn-ghost" data-action="title">Title</button>
+            <button type="button" class="eoc-btn eoc-btn-ghost" data-action="title">Dashboard</button>
           </div>
 
           ${buildCopyFeedbackMarkup()}
@@ -989,6 +1114,10 @@ export function createGameUI(root, options = {}) {
       html = buildInstructionsOverlay();
     } else if (modalView === 'audio') {
       html = buildAudioSettingsOverlay();
+    } else if (modalView === 'confirmRestart') {
+      html = buildConfirmRestartOverlay();
+    } else if (modalView === 'playChoice') {
+      html = buildPlayChoiceOverlay();
     } else if (state.screen === 'title') {
       html = buildTitleOverlay();
     } else if (state.screen === 'paused') {
@@ -1169,6 +1298,19 @@ export function createGameUI(root, options = {}) {
           progressTag: 'progressEcho',
         }, { pose: 'happy', poseDurationMs: 2800 });
       }
+    }
+
+    // Persist lightweight campaign progress so Dashboard Continue restores level.
+    if (state.screen === 'playing' || state.screen === 'levelComplete') {
+      const nextSave = {
+        levelIndex: state.levelIndex ?? 0,
+        completedLevels: Array.isArray(state.stats?.completedLevels) ? state.stats.completedLevels : [],
+        turn: Number(state.turn ?? 0),
+        echoCount: Array.isArray(state.echoes) ? state.echoes.length : 0,
+        levelName: state.levelName || levels[state.levelIndex ?? 0]?.name || '',
+      };
+      savedProgress = nextSave;
+      saveProgressData(nextSave);
     }
 
     const overlayChanged = prevScreen !== state.screen || lastModalView !== modalView;
@@ -1366,9 +1508,51 @@ export function createGameUI(root, options = {}) {
     if (actionEl.classList.contains('eoc-backdrop') && e.target !== actionEl) return;
 
     const action = actionEl.getAttribute('data-action');
+    getActiveAudio()?.unlock?.();
     callbacks.onUiSound('uiClick');
 
     switch (action) {
+      case 'play-dashboard':
+        if (savedProgress) {
+          modalView = 'playChoice';
+          renderHud();
+          renderOverlay();
+        } else {
+          setSantaPose('happy', 1800);
+          applySantaAvatarPose('happy');
+          modalView = null;
+          clearCopyFeedback();
+          callbacks.onPlay();
+        }
+        break;
+      case 'continue-game':
+        if (!savedProgress) return;
+        setSantaPose('happy', 1800);
+        applySantaAvatarPose('happy');
+        modalView = null;
+        clearCopyFeedback();
+        callbacks.onSelectLevel(savedProgress.levelIndex ?? 0);
+        break;
+      case 'ask-restart-game':
+        modalView = 'confirmRestart';
+        renderHud();
+        renderOverlay();
+        break;
+      case 'confirm-restart-game':
+        clearSavedProgress();
+        savedProgress = null;
+        lastSantaLevelIntro = -1;
+        setSantaPose('happy', 1800);
+        applySantaAvatarPose('happy');
+        modalView = null;
+        clearCopyFeedback();
+        callbacks.onPlay();
+        break;
+      case 'toggle-reduced-motion':
+        reducedMotion = !reducedMotion;
+        applyReducedMotionPref(reducedMotion);
+        renderOverlay();
+        break;
       case 'play':
         getActiveAudio()?.unlock?.();
         setSantaPose('happy', 1800);

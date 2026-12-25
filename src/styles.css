@@ -1105,6 +1105,169 @@ kbd {
   }
 }
 
+html[data-reduced-motion='true'] *,
+html[data-reduced-motion='true'] *::before,
+html[data-reduced-motion='true'] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+}
+
+/* ---------- Christmas Village Home Dashboard ---------- */
+.eoc-dashboard {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-start;
+  padding: 28px clamp(20px, 6vw, 76px);
+  background: linear-gradient(
+    90deg,
+    rgba(5, 11, 24, 0.72) 0%,
+    rgba(5, 11, 24, 0.36) 48%,
+    rgba(5, 11, 24, 0.06) 100%
+  );
+  pointer-events: auto;
+  animation: eoc-fade-in 380ms ease;
+}
+
+.eoc-dash-top {
+  position: fixed;
+  top: 18px;
+  left: 22px;
+  right: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  pointer-events: none;
+}
+
+.eoc-dash-top button {
+  pointer-events: auto;
+}
+
+.eoc-dash-panel {
+  width: min(460px, 100%);
+  padding: 28px 28px 26px;
+  border-radius: 26px;
+  background: linear-gradient(180deg, rgba(10, 20, 42, 0.74) 0%, rgba(7, 15, 32, 0.84) 100%);
+  border: 1px solid rgba(246, 201, 99, 0.42);
+  box-shadow: 0 24px 64px rgba(2, 6, 18, 0.56), var(--eoc-shadow-gold);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+.eoc-dash-emblem {
+  width: 36px;
+  height: 36px;
+  color: var(--eoc-gold-bright);
+  filter: drop-shadow(0 0 14px rgba(255, 224, 134, 0.75));
+  margin-bottom: 6px;
+  animation: eoc-gentle-float 3.8s ease-in-out infinite;
+}
+
+.eoc-dash-title {
+  font-size: clamp(2.1rem, 4.6vw, 3.3rem);
+  text-align: left;
+}
+
+.eoc-dash-subtitle {
+  margin: 8px 0 16px;
+  font-family: var(--eoc-font-display);
+  font-style: italic;
+  font-size: 1.02rem;
+  color: var(--eoc-text-dim);
+}
+
+.eoc-dash-santa-note {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 13px;
+  margin-bottom: 18px;
+  border-radius: var(--eoc-radius-md);
+  background: rgba(18, 34, 62, 0.76);
+  border: 1px solid rgba(246, 201, 99, 0.28);
+}
+
+.eoc-dash-santa-note p {
+  margin: 0;
+  font-size: 0.86rem;
+  line-height: 1.4;
+  color: var(--eoc-text);
+}
+
+.eoc-dash-buttons {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.eoc-dash-play {
+  width: 100%;
+  padding: 14px 28px;
+  font-size: 1.05rem;
+}
+
+.eoc-btn-gold-outline {
+  width: 100%;
+  background: rgba(246, 201, 99, 0.14);
+  color: var(--eoc-gold-bright);
+  border: 1.5px solid rgba(246, 201, 99, 0.56);
+}
+
+.eoc-btn-gold-outline:hover:not(:disabled) {
+  background: rgba(246, 201, 99, 0.24);
+  transform: translateY(-1px);
+}
+
+.eoc-btn-gold-outline:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+  border-color: rgba(214, 228, 252, 0.22);
+  color: var(--eoc-text-dim);
+}
+
+.eoc-dash-sub-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.eoc-example-box {
+  margin-top: 14px;
+  margin-bottom: 0;
+}
+
+@media (max-width: 899px) {
+  .eoc-dashboard {
+    align-items: center;
+    justify-content: flex-end;
+    padding: 68px 16px 24px;
+    background: linear-gradient(
+      180deg,
+      rgba(5, 11, 24, 0.08) 0%,
+      rgba(5, 11, 24, 0.44) 48%,
+      rgba(5, 11, 24, 0.78) 100%
+    );
+  }
+  .eoc-dash-panel {
+    padding: 22px 20px 20px;
+  }
+  .eoc-dash-title {
+    text-align: center;
+  }
+  .eoc-dash-emblem {
+    margin: 0 auto 6px;
+  }
+  .eoc-dash-subtitle,
+  .eoc-dash-panel .eoc-eyebrow {
+    text-align: center;
+  }
+}
+
 /* ---------- Echo Choir Melody Bar & Intro Card ---------- */
 .eoc-choir-intro {
   display: flex;

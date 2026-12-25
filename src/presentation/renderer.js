@@ -141,7 +141,7 @@ export function controllerToPresentationState(controller) {
     ? level.walkable.map((row) => row.map((walkable) => (walkable ? '.' : '#')))
     : (level.map || []).map((row) => row.replaceAll('T', '.'));
 
-  const treeTier = screen === 'victory'
+  const treeTier = screen === 'victory' || screen === 'title'
     ? 3
     : screen === 'levelComplete'
       ? Math.min(3, (levelIndex ?? 0) + 1)
@@ -178,10 +178,10 @@ export function controllerToPresentationState(controller) {
   };
 }
 
-/** Default showcase state rendered on the opening title screen. */
+/** Default showcase state rendered on the opening Christmas dashboard. */
 const DEFAULT_TITLE_STATE = {
   screen: 'title',
-  treeTier: 1,
+  treeTier: 3,
   grid: [],
   echoes: [],
   plates: [],
@@ -368,11 +368,19 @@ export function createRenderer(canvas, options = {}) {
   const bgCtx = bgCanvas.getContext('2d');
   let bgCacheKey = '';
 
-  // Reduced-motion detection & override
+  // Reduced-motion detection & override (supports Settings toggle via localStorage + custom event)
   const motionQuery = typeof window !== 'undefined' && window.matchMedia
     ? window.matchMedia('(prefers-reduced-motion: reduce)')
     : null;
-  let reducedMotion = options.reducedMotion ?? !!motionQuery?.matches;
+  const readStoredReducedMotion = () => {
+    try {
+      const v = window.localStorage?.getItem('echoes-of-christmas-reduced-motion');
+      if (v === '1') return true;
+      if (v === '0') return false;
+    } catch { /* ignore */ }
+    return null;
+  };
+  let reducedMotion = options.reducedMotion ?? readStoredReducedMotion() ?? !!motionQuery?.matches;
   effects.setReducedMotion(reducedMotion);
 
   // Viewport sizing
@@ -436,9 +444,9 @@ export function createRenderer(canvas, options = {}) {
     const isVista = state.screen === 'title' || state.screen === 'victory' || state.gridWidth === 0 || state.gridHeight === 0;
     if (isVista) {
       treeAnchor = {
-        x: width * 0.5,
-        y: height * (state.screen === 'victory' ? 0.79 : 0.78),
-        height: Math.max(170, Math.min(height * 0.58, width * 0.34)),
+        x: state.screen === 'title' && width >= 900 ? width * 0.68 : width * 0.5,
+        y: height * (state.screen === 'victory' ? 0.79 : 0.80),
+        height: Math.max(180, Math.min(height * 0.60, width * 0.34)),
       };
       layout = { tileSize: 52, offsetX: width * 0.5, offsetY: height * 0.5, boardW: 0, boardH: 0 };
       return;
@@ -1082,10 +1090,10 @@ export function createRenderer(canvas, options = {}) {
         time: elapsed,
         reducedMotion,
       });
-      // Santa stands warmly beside the village tree, worried during the dark opening story
-      drawSanta(ctx, treeAnchor.x + treeAnchor.height * 0.72, baseY - 2, charSize * 1.08, {
-        pose: getSantaPose() === 'idle' ? 'worried' : getSantaPose(),
-        facing: 'left',
+      // Santa stands warmly beside the glowing village tree greeting the player
+      drawSanta(ctx, treeAnchor.x - treeAnchor.height * 0.68, baseY - 2, charSize * 1.12, {
+        pose: getSantaPose() === 'idle' ? 'idle' : getSantaPose(),
+        facing: 'right',
         time: elapsed,
         reducedMotion,
       });
@@ -1173,8 +1181,14 @@ export function createRenderer(canvas, options = {}) {
   const onWindowResize = () => updateSize();
   window.addEventListener('resize', onWindowResize);
 
-  const onMotionChange = (e) => setReducedMotion(e.matches);
+  const onMotionChange = (e) => {
+    if (readStoredReducedMotion() === null) setReducedMotion(e.matches);
+  };
+  const onReducedMotionEvent = (e) => {
+    setReducedMotion(Boolean(e?.detail?.reducedMotion));
+  };
   motionQuery?.addEventListener?.('change', onMotionChange);
+  window.addEventListener('eoc:reduced-motion', onReducedMotionEvent);
 
   // Initial sizing & start animation loop
   updateSize();
@@ -1190,6 +1204,7 @@ export function createRenderer(canvas, options = {}) {
       if (rafId !== null) window.cancelAnimationFrame(rafId);
       resizeObserver?.disconnect();
       window.removeEventListener('resize', onWindowResize);
+      window.removeEventListener('eoc:reduced-motion', onReducedMotionEvent);
       motionQuery?.removeEventListener?.('change', onMotionChange);
     },
   };

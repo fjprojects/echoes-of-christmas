@@ -620,8 +620,25 @@ export function createAudio(options = {}) {
     window.removeEventListener('pointerdown', onFirstGesture);
     window.removeEventListener('keydown', onFirstGesture);
   };
+  const onVisibilityChange = () => {
+    if (destroyed || !bgmEl) return;
+    if (document.hidden) {
+      fadeBgmTo(0, true);
+    } else if (musicWanted && userUnlocked && !muted && !musicMuted) {
+      syncBgmPlayback();
+    }
+  };
+  const onPageHide = () => {
+    if (bgmEl && !bgmEl.paused) {
+      try { bgmEl.pause(); } catch { /* ignore */ }
+    }
+  };
   window.addEventListener('pointerdown', onFirstGesture, { passive: true });
   window.addEventListener('keydown', onFirstGesture, { passive: true });
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', onVisibilityChange);
+  }
+  window.addEventListener('pagehide', onPageHide);
 
   const controller = {
     play,
@@ -652,6 +669,10 @@ export function createAudio(options = {}) {
       if (duckTimer) { window.clearTimeout(duckTimer); duckTimer = null; }
       window.removeEventListener('pointerdown', onFirstGesture);
       window.removeEventListener('keydown', onFirstGesture);
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onVisibilityChange);
+      }
+      window.removeEventListener('pagehide', onPageHide);
       if (bgmEl) {
         try {
           bgmEl.pause();
