@@ -1875,6 +1875,71 @@ html[data-reduced-motion='true'] *::after {
 }
 
 /* ---------- Optional Ask Santa AI Chat Dialog ---------- */
+.eoc-guidance-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.eoc-mode-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  text-align: left;
+  padding: 9px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(214, 232, 255, 0.22);
+  background: rgba(16, 30, 56, 0.62);
+  color: var(--eoc-text);
+  transition: border-color 160ms ease, background 160ms ease, box-shadow 160ms ease;
+}
+
+.eoc-mode-card:hover {
+  border-color: var(--eoc-brass-border);
+  background: rgba(24, 42, 74, 0.78);
+}
+
+.eoc-mode-card.is-active {
+  border-color: var(--eoc-gold);
+  background: rgba(246, 201, 99, 0.20);
+  box-shadow: 0 0 18px rgba(246, 201, 99, 0.20);
+}
+
+.eoc-mode-title {
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--eoc-gold-bright);
+}
+
+.eoc-mode-desc {
+  font-size: 0.72rem;
+  line-height: 1.3;
+  color: var(--eoc-text-dim);
+}
+
+.eoc-mode-suggest {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  margin-bottom: 10px;
+  border-radius: 12px;
+  background: rgba(114, 230, 255, 0.10);
+  border: 1px solid rgba(114, 230, 255, 0.30);
+  font-size: 0.80rem;
+  color: var(--eoc-text);
+}
+
+@media (max-width: 560px) {
+  .eoc-guidance-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 .eoc-guidance-row {
   display: flex;
   align-items: center;

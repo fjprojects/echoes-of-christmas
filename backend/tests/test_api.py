@@ -100,6 +100,7 @@ class EchoesBackendTests(TestCase):
             {
                 "session_id": sid,
                 "level_id": "echo-choir",
+                "guidance_mode": "normal",
                 "question": "Why won't the gate open?",
                 "progress": {"turn": 4, "melody_progress": 1, "mistakes": 2},
             },
@@ -108,22 +109,94 @@ class EchoesBackendTests(TestCase):
         self.assertEqual(ask.status_code, 200)
         data = ask.json()
         self.assertIn("get_melody_progress", data["tools_used"])
-        self.assertEqual(data["guidance_level"], "extra")
+        # Never override the player's selected mode; suggest Extra instead.
+        self.assertEqual(data["guidance_level"], "normal")
+        self.assertEqual(data["suggested_mode"], "extra")
         self.assertIn("G", data["text"])
         self.assertEqual(SantaConversation.objects.filter(session_id=sid).count(), 2)
 
-    def test_santa_hint_escalates_to_beginner_on_repeated_mistakes(self):
+    def test_santa_hint_suggests_beginner_without_overriding(self):
         resp = self.client.post(
             "/api/santa/hint/",
             {
                 "level_id": "two-hands",
-                "guidance_mode": "normal",
+                "guidance_mode": "extra",
                 "progress": {"mistakes": 5, "echo_count": 0, "rewinds": 2},
             },
             format="json",
         )
         self.assertEqual(resp.status_code, 200)
-        self.assertEqual(resp.json()["guidance_level"], "beginner")
+        self.assertEqual(resp.json()["guidance_level"], "extra")
+        self.assertEqual(resp.json()["suggested_mode"], "beginner")
+
+    def test_fallback_modes_are_distinct_for_same_question(self):
+        payload = {
+            "level_id": "echo-choir",
+            "question": "Why won't the gate open?",
+            "progress": {"turn": 4, "echo_count": 0, "melody_progress": 1, "mistakes": 0},
+        }
+        with override_settings(GROQ_API_KEY="", OPENAI_API_KEY=""):
+            n_resp = self.client.post("/api/santa/ask/", {**payload, "guidance_mode": "normal"}, format="json").json()
+            e_resp = self.client.post("/api/santa/ask/", {**payload, "guidance_mode": "extra"}, format="json").json()
+            b_resp = self.client.post("/api/santa/ask/", {**payload, "guidance_mode": "beginner"}, format="json").json()
+
+        self.assertEqual(n_resp["guidance_level"], "normal")
+        self.assertEqual(e_resp["guidance_level"], "extra")
+        self.assertEqual(b_resp["guidance_level"], "beginner")
+        self.assertNotEqual(n_resp["text"], e_resp["text"])
+        self.assertNotEqual(e_resp["text"], b_resp["text"])
+        self.assertNotEqual(n_resp["text"], b_resp["text"])
+        self.assertLess(len(n_resp["text"]), len(e_resp["text"]))
+        self.assertIn("finish", b_resp["text"].lower())
+
+    @override_settings(
+        GROQ_API_KEY="gsk_test_fake_key_1234567890",
+        GROQ_MODEL="openai/gpt-oss-120b",
+        LLM_PROVIDER="groq",
+    )
+    def test_distinct_mode_system_prompts_sent_to_groq(self):
+        captured_prompts = {}
+
+        def make_fake(mode_name):
+            fake_client = MagicMock()
+
+            def _create(**kwargs):
+                captured_prompts[mode_name] = kwargs["messages"][0]["content"]
+                return SimpleNamespace(
+                    choices=[
+                        SimpleNamespace(
+                            finish_reason="stop",
+                            message=SimpleNamespace(
+                                content=f'{{"text": "Reply for {mode_name} mode about plate A.", "mood": "warm"}}'
+                            ),
+                        )
+                    ]
+                )
+
+            fake_client.chat.completions.create.side_effect = _create
+            return SimpleNamespace(Groq=MagicMock(return_value=fake_client))
+
+        sid = self.client.post("/api/sessions/", format="json").json()["id"]
+        for mode in ("normal", "extra", "beginner"):
+            with patch.dict("sys.modules", {"groq": make_fake(mode)}):
+                resp = self.client.post(
+                    "/api/santa/ask/",
+                    {
+                        "session_id": sid,
+                        "level_id": "first-echo",
+                        "guidance_mode": mode,
+                        "question": "Why won't the gate open?",
+                        "progress": {"turn": 2, "echo_count": 0},
+                    },
+                    format="json",
+                )
+            self.assertEqual(resp.status_code, 200)
+            self.assertEqual(resp.json()["provider"], "groq")
+            self.assertEqual(resp.json()["guidance_level"], mode)
+
+        self.assertIn("ACTIVE MODE: NORMAL", captured_prompts["normal"])
+        self.assertIn("ACTIVE MODE: EXTRA", captured_prompts["extra"])
+        self.assertIn("ACTIVE MODE: BEGINNER", captured_prompts["beginner"])
 
     def test_prompt_injection_is_neutralized(self):
         resp = self.client.post(
@@ -186,7 +259,8 @@ class EchoesBackendTests(TestCase):
         call_kwargs = fake_client.chat.completions.create.call_args.kwargs
         self.assertEqual(call_kwargs["model"], "openai/gpt-oss-120b")
         self.assertEqual(call_kwargs["response_format"], {"type": "json_object"})
-        self.assertEqual(call_kwargs["max_tokens"], 400)
+        self.assertEqual(call_kwargs["max_tokens"], 500)
+        self.assertEqual(call_kwargs["reasoning_effort"], "low")
 
     @override_settings(
         GROQ_API_KEY="gsk_test_fake_key_1234567890",
