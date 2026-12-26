@@ -1917,7 +1917,10 @@ html[data-reduced-motion='true'] *::after {
 }
 
 .eoc-chat-msg strong {
-  display: block;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
   font-size: 0.68rem;
   text-transform: uppercase;
   letter-spacing: 0.1em;
@@ -1925,8 +1928,30 @@ html[data-reduced-motion='true'] *::after {
   margin-bottom: 2px;
 }
 
+.eoc-chat-provider {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid rgba(246, 201, 99, 0.34);
+  background: rgba(246, 201, 99, 0.12);
+  font-size: 0.61rem;
+  letter-spacing: 0.04em;
+  color: var(--eoc-gold-bright);
+}
+
 .eoc-chat-msg p {
   margin: 0;
+}
+
+.eoc-chat-msg .eoc-chat-note {
+  margin-top: 6px;
+  font-size: 0.76rem;
+  line-height: 1.35;
+  color: var(--eoc-text-dim);
+}
+
+.eoc-chat-msg.is-loading {
+  opacity: 0.78;
 }
 
 .eoc-chat-msg.is-player {

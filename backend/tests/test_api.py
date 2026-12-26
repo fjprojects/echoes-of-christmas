@@ -329,3 +329,128 @@ class EchoesBackendTests(TestCase):
                 self.assertEqual(os.environ.get("TEST_EOC_NEW"), "from_file")
                 self.assertEqual(os.environ.get("TEST_EOC_EXIST"), "from_shell")
                 os.environ.pop("TEST_EOC_NEW", None)
+
+    @override_settings(GROQ_API_KEY="", OPENAI_API_KEY="", LLM_PROVIDER="auto")
+    def test_santa_ask_gate_question_uses_actual_progress(self):
+        payload = {
+            "level_id": "echo-choir",
+            "question": "Why is the gate closed?",
+            "progress": {
+                "turn": 8,
+                "echo_count": 1,
+                "melody_progress": 1,
+                "attempts": 2,
+                "rewinds": 1,
+                "mistakes": 2,
+                "gates_open": {"1": False},
+                "plates_active": {},
+                "switches_latched": {},
+                "player_position": {"x": 5, "y": 1},
+                "recent_moves": ["RIGHT", "RIGHT", "LEFT"],
+                "recent_mistakes": ["wrong bell E (expected G)"],
+            },
+        }
+        resp = self.client.post("/api/santa/ask/", payload, format="json")
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        self.assertEqual(data["provider"], "script-fallback")
+        self.assertIn("get_player_progress", data["tools_used"])
+        self.assertIn("get_melody_progress", data["tools_used"])
+        self.assertIn("get_recent_moves", data["tools_used"])
+        self.assertIn("get_recent_mistakes", data["tools_used"])
+        self.assertIn("G", data["text"])
+        self.assertIn("next bell to ring is G", data["text"])
+
+        payload["progress"]["melody_progress"] = 2
+        resp2 = self.client.post("/api/santa/ask/", payload, format="json")
+        self.assertEqual(resp2.status_code, 200)
+        data2 = resp2.json()
+        self.assertIn("E", data2["text"])
+        self.assertNotIn("next bell to ring is G", data2["text"])
+
+    @override_settings(
+        GROQ_API_KEY="gsk_test_fake_key_1234567890",
+        GROQ_MODEL="openai/gpt-oss-120b",
+        LLM_PROVIDER="auto",
+    )
+    def test_santa_ask_sends_context_to_groq(self):
+        fake_mod, fake_client = _fake_groq_module(
+            '{"text": "Look at the bell bar: play G next, then walk through the gate.", "mood": "encouraging"}'
+        )
+        with patch.dict("sys.modules", {"groq": fake_mod}):
+            resp = self.client.post(
+                "/api/santa/ask/",
+                {
+                    "level_id": "echo-choir",
+                    "question": "Why is the gate closed?",
+                    "progress": {
+                        "turn": 8,
+                        "echo_count": 1,
+                        "melody_progress": 1,
+                        "attempts": 2,
+                        "rewinds": 1,
+                        "mistakes": 2,
+                        "gates_open": {"1": False},
+                        "plates_active": {},
+                        "switches_latched": {},
+                        "player_position": {"x": 5, "y": 1},
+                        "recent_moves": ["RIGHT", "RIGHT", "LEFT"],
+                        "recent_mistakes": ["wrong bell E (expected G)"],
+                    },
+                },
+                format="json",
+            )
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        self.assertEqual(data["provider"], "groq")
+        self.assertIn("get_recent_moves", data["tools_used"])
+        self.assertIn("get_recent_mistakes", data["tools_used"])
+        call_kwargs = fake_client.chat.completions.create.call_args.kwargs
+        user_prompt = call_kwargs["messages"][1]["content"]
+        for expected in [
+            "player_position", "recent_moves", "recent_mistakes",
+            "gates_open", "melody_progress", "next bell to ring is G",
+            "wrong bell E (expected G)", "RIGHT", "'x': 5", "'y': 1",
+        ]:
+            self.assertIn(expected, user_prompt)
+
+    @override_settings(
+        OPENAI_API_KEY="sk-test-secret-do-not-leak",
+        ELEVENLABS_API_KEY="",
+        ELEVENLABS_VOICE_ID="",
+        OPENAI_TTS_MODEL="gpt-4o-mini-tts",
+        OPENAI_TTS_VOICE="onyx",
+    )
+    def test_voice_reports_configured_provider_failure_honestly(self):
+        class FakeResponse:
+            status_code = 429
+            content = b""
+            headers = {"content-type": "application/json"}
+
+            def json(self):
+                return {"error": {"code": "insufficient_quota", "type": "insufficient_quota"}}
+
+        class FakeClient:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def post(self, *args, **kwargs):
+                return FakeResponse()
+
+        with patch("apps.santa_ai.tts.httpx.Client", return_value=FakeClient()):
+            resp = self.client.post(
+                "/api/santa/voice/",
+                {"text": "Ho ho ho!", "mood": "happy"},
+                format="json",
+            )
+        self.assertEqual(resp.status_code, 503)
+        data = resp.json()
+        self.assertFalse(data["ok"])
+        self.assertEqual(data["provider"], "openai")
+        self.assertIn("openai HTTP 429", data["message"])
+        self.assertIn("insufficient_quota", data["message"])
+        self.assertNotIn("No TTS provider credentials configured", data["message"])
+        self.assertNotIn("sk-test-secret-do-not-leak", data["message"])

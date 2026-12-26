@@ -23,6 +23,19 @@ def _cache_filename(text: str, mood: str) -> str:
     return f"santa-{digest}.mp3"
 
 
+def _response_error_code(response) -> str:
+    """Read a safe provider error code without logging response bodies or keys."""
+    try:
+        data = response.json()
+        error = data.get("error") if isinstance(data, dict) else None
+        code = ""
+        if isinstance(error, dict):
+            code = error.get("code") or error.get("type") or ""
+        return str(code)[:40]
+    except Exception:
+        return ""
+
+
 def synthesize_santa_speech(text: str, mood: str = "warm") -> dict:
     """
     Returns `{ok, provider, cached, audio_bytes, filename, message}`.
@@ -43,8 +56,11 @@ def synthesize_santa_speech(text: str, mood: str = "warm") -> dict:
 
     audio_bytes: Optional[bytes] = None
     provider = ""
+    attempted: list[str] = []
+    failures: list[str] = []
 
     if settings.ELEVENLABS_API_KEY and settings.ELEVENLABS_VOICE_ID:
+        attempted.append("elevenlabs")
         try:
             stability = 0.42 if mood in {"happy", "celebrating"} else 0.56
             url = (
@@ -64,10 +80,16 @@ def synthesize_santa_speech(text: str, mood: str = "warm") -> dict:
                 if resp.status_code == 200 and resp.content:
                     audio_bytes = resp.content
                     provider = "elevenlabs"
-        except Exception:
-            pass
+                else:
+                    code = _response_error_code(resp)
+                    failures.append(
+                        f"elevenlabs HTTP {resp.status_code}" + (f" ({code})" if code else "")
+                    )
+        except Exception as exc:
+            failures.append(f"elevenlabs {type(exc).__name__}")
 
     if audio_bytes is None and settings.OPENAI_API_KEY:
+        attempted.append("openai")
         try:
             with httpx.Client(timeout=12.0) as client:
                 body = {
@@ -89,8 +111,13 @@ def synthesize_santa_speech(text: str, mood: str = "warm") -> dict:
                 if resp.status_code == 200 and resp.content:
                     audio_bytes = resp.content
                     provider = "openai"
-        except Exception:
-            pass
+                else:
+                    code = _response_error_code(resp)
+                    failures.append(
+                        f"openai HTTP {resp.status_code}" + (f" ({code})" if code else "")
+                    )
+        except Exception as exc:
+            failures.append(f"openai {type(exc).__name__}")
 
     if audio_bytes:
         out_path.write_bytes(audio_bytes)
@@ -101,6 +128,16 @@ def synthesize_santa_speech(text: str, mood: str = "warm") -> dict:
             "audio_bytes": audio_bytes,
             "filename": file_name,
             "message": f"Generated with {provider} TTS and cached.",
+        }
+
+    if attempted:
+        return {
+            "ok": False,
+            "provider": provider or attempted[0],
+            "cached": False,
+            "audio_bytes": None,
+            "filename": file_name,
+            "message": "TTS provider request failed: " + ("; ".join(failures) or "no audio returned") + ".",
         }
 
     return {

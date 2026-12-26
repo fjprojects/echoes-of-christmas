@@ -74,6 +74,31 @@ const renderer = createRenderer(canvas);
 // Per-session campaign totals shown on the level select and victory screens.
 const solvedStats = new Map();
 
+function createLevelTracking() {
+  return {
+    attempts: 1,
+    rewinds: 0,
+    mistakes: 0,
+    recentMoves: [],
+    recentMistakes: [],
+    startedAt: Date.now(),
+  };
+}
+
+let levelTracking = createLevelTracking();
+
+function resetLevelTracking() {
+  levelTracking = createLevelTracking();
+}
+
+function recordMistake(message) {
+  levelTracking.mistakes += 1;
+  levelTracking.recentMistakes.push(message);
+  if (levelTracking.recentMistakes.length > 10) {
+    levelTracking.recentMistakes.splice(0, levelTracking.recentMistakes.length - 10);
+  }
+}
+
 let hintVisible = false;
 let lastDirection = 'down';
 let ui = null;
@@ -114,6 +139,12 @@ function buildSnapshot() {
 
   snapshot.hint = hintVisible ? snapshot.hint : '';
   snapshot.stats = getCampaignStats();
+  snapshot.attempts = levelTracking.attempts;
+  snapshot.rewinds = levelTracking.rewinds;
+  snapshot.mistakes = levelTracking.mistakes;
+  snapshot.recentMoves = [...levelTracking.recentMoves];
+  snapshot.recentMistakes = [...levelTracking.recentMistakes];
+  snapshot.levelStartedAt = levelTracking.startedAt;
   return snapshot;
 }
 
@@ -130,7 +161,8 @@ function recordSolvedLevel() {
   });
 }
 
-function processEngineEvents(events = []) {
+function processEngineEvents(events = [], melodyBefore = 0) {
+  let melodyCursor = melodyBefore;
   for (const event of events) {
     switch (event.type) {
       case 'moved':
@@ -138,6 +170,13 @@ function processEngineEvents(events = []) {
         break;
       case 'blocked':
         audio.play('blocked');
+        if (event.actor === 0) {
+          recordMistake(
+            event.gateId
+              ? `blocked by closed gate ${event.gateId}`
+              : `blocked by a wall at (${event.at.x},${event.at.y})`,
+          );
+        }
         break;
       case 'plateOn':
         audio.play('plateOn');
@@ -154,11 +193,22 @@ function processEngineEvents(events = []) {
       case 'gateClosed':
         audio.play('gateClose');
         break;
-      case 'bellRung':
+      case 'bellRung': {
         // Echoes pass actor > 0 so they use the echo bell sound.
         audio.play('bell', { note: event.note, actor: event.actor });
+        // Track real wrong-note resets for Santa's context. Passing over G or E
+        // before any progress is made does not reset the melody and is not a
+        // mistake; only a drop from active progress is.
+        const melody = Array.isArray(controller.level.melody) ? controller.level.melody : [];
+        const nextProgress = Number.isInteger(event.progress) ? event.progress : melodyCursor;
+        if (melody.length > 0 && melodyCursor > 0 && nextProgress < melodyCursor) {
+          const expected = melodyCursor < melody.length ? melody[melodyCursor] : melody[melody.length - 1];
+          recordMistake(`wrong bell ${event.note} (expected ${expected})`);
+        }
+        melodyCursor = nextProgress;
         // The melodyComplete cue is played once from the synced state in audio.syncState().
         break;
+      }
       default:
         break;
     }
@@ -168,13 +218,21 @@ function processEngineEvents(events = []) {
 function performAction(action) {
   if (controller.phase !== PHASES.PLAYING) return false;
 
+  const melodyBefore = Array.isArray(controller.level.melody)
+    ? controller.sim.melodyProgress
+    : 0;
   const result = controller.handleAction(action);
   if (!result.accepted) return false;
+
+  levelTracking.recentMoves.push(action);
+  if (levelTracking.recentMoves.length > 20) {
+    levelTracking.recentMoves.splice(0, levelTracking.recentMoves.length - 20);
+  }
 
   if (action === WAIT) {
     audio.play('wait');
   }
-  processEngineEvents(result.events);
+  processEngineEvents(result.events, melodyBefore);
 
   const direction = ACTION_DIRECTIONS[action];
   if (direction) lastDirection = direction;
@@ -198,6 +256,10 @@ function performAction(action) {
 function rewindTimeline() {
   const result = controller.resetTimeline();
   if (!result.accepted) return false;
+
+  levelTracking.rewinds += 1;
+  levelTracking.attempts = controller.echoCount + 1;
+  levelTracking.recentMoves = [];
 
   audio.play('rewind');
   lastDirection = 'down';
@@ -230,6 +292,7 @@ function playFromStart() {
     solvedStats.clear();
   }
 
+  resetLevelTracking();
   controller.startGame();
   sync();
 }
@@ -245,6 +308,7 @@ function selectLevelFromUI(levelIndex) {
   ui.stopTutorial();
   hintVisible = false;
   lastDirection = 'down';
+  resetLevelTracking();
   sync();
 }
 
@@ -255,6 +319,7 @@ function nextLevelFromUI() {
   ui.stopTutorial();
   hintVisible = false;
   lastDirection = 'down';
+  resetLevelTracking();
   sync();
 
   if (result.complete) {
@@ -269,6 +334,7 @@ function restartRoomFromUI() {
   ui.stopTutorial();
   hintVisible = false;
   lastDirection = 'down';
+  resetLevelTracking();
   audio.play('restart');
   sync();
 }
@@ -278,6 +344,7 @@ function returnToTitleFromUI() {
   ui.stopTutorial();
   hintVisible = false;
   lastDirection = 'down';
+  resetLevelTracking();
   sync();
 }
 
@@ -314,7 +381,16 @@ function isTutorialOpen() {
 
 function hasModalOpen() {
   return Boolean(
-    uiRoot.querySelector('#eoc-levels-heading, #eoc-rules-heading'),
+    uiRoot.querySelector(
+      '#eoc-levels-heading, #eoc-rules-heading, #eoc-chat-heading, #eoc-audio-heading, #eoc-restart-heading, #eoc-choice-heading',
+    ),
+  );
+}
+
+function isTypingTarget(target) {
+  return (
+    target instanceof Element &&
+    Boolean(target.closest('input, textarea, select, [contenteditable="true"]'))
   );
 }
 
@@ -340,20 +416,21 @@ function onKeyDown(event) {
   const { key } = event;
   if (typeof key !== 'string' || key.length === 0) return;
 
+  // Typing in Ask Santa or any form must never move the player or restart.
+  if (isTypingTarget(event.target)) return;
   if (isTutorialOpen()) return;
+  // Let the presentation layer close its own modals.
+  if (hasModalOpen()) return;
 
   const lower = key.toLowerCase();
 
-  // Mute is available on every screen.
+  // Mute is available on every screen without a modal.
   if (lower === 'm') {
     event.preventDefault();
     const muted = audio.toggleMute();
     ui.setMuted(muted);
     return;
   }
-
-  // Let the presentation layer close its own modals.
-  if (hasModalOpen()) return;
 
   switch (controller.phase) {
     case PHASES.TITLE:

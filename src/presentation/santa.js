@@ -385,6 +385,12 @@ export function createSantaStoryteller(options = {}) {
     }
   }
 
+  /** Drop an in-flight dialogue request without marking the next line skipped. */
+  function cancelPending() {
+    activeRequestId += 1;
+    abortPendingRequest();
+  }
+
   function skip() {
     activeRequestId += 1;
     abortPendingRequest();
@@ -667,6 +673,7 @@ export function createSantaStoryteller(options = {}) {
     return {
     getFallbackDialogue,
     requestDialogue,
+    cancelPending,
     speak,
     playLaugh: () => speak('Ho ho ho!', 'greeting:ho-ho-ho', { force: true }),
     replay: () => speak(currentLine, currentClipKey, { force: true }),

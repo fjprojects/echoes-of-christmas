@@ -16,7 +16,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: node --check src/main.js src/presentation/art.js src/presentation/audio.js src/presentation/buildInfo.js src/presentation/effects.js src/presentation/renderer.js src/presentation/santa.js src/presentation/ui.js src/presentation/api.js
+      - run: node --check src/main.js src/presentation/art.js src/presentation/audio.js src/presentation/buildInfo.js src/presentation/effects.js src/presentation/renderer.js src/presentation/santa.js src/presentation/santaLogic.js src/presentation/ui.js src/presentation/api.js
       - run: npm test
       - run: npm run build
 

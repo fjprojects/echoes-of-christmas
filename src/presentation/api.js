@@ -8,6 +8,101 @@
 
 const SESSION_KEY = 'echoes-of-christmas-backend-session';
 
+function finiteInt(value, fallback = 0) {
+  const number = Number(value);
+  return Number.isFinite(number) ? Math.trunc(number) : fallback;
+}
+
+/**
+ * Build the read-only progress object accepted by the Django ProgressSnapshot
+ * schema. It only reads the UI snapshot and never changes game state.
+ */
+export function buildProgressPayload(state = {}, now = Date.now()) {
+  const platesActive = {};
+  for (const plate of Array.isArray(state.plates) ? state.plates : []) {
+    platesActive[String(plate.id)] = Boolean(plate.active);
+  }
+  const switchesLatched = {};
+  for (const sw of Array.isArray(state.switches) ? state.switches : []) {
+    switchesLatched[String(sw.id)] = Boolean(sw.latched);
+  }
+  const gatesOpen = {};
+  for (const gate of Array.isArray(state.gates) ? state.gates : []) {
+    gatesOpen[String(gate.id)] = Boolean(gate.open);
+  }
+  const echoes = Array.isArray(state.echoes) ? state.echoes : [];
+  const recentMoves = (Array.isArray(state.recentMoves) ? state.recentMoves : [])
+    .map((move) => String(move))
+    .slice(-20);
+  const recentMistakes = (Array.isArray(state.recentMistakes) ? state.recentMistakes : [])
+    .map((mistake) => String(mistake))
+    .slice(-10);
+  const startedAt = finiteInt(state.levelStartedAt, 0);
+  const elapsedSeconds = startedAt > 0
+    ? Math.max(0, Math.min(86400, Math.floor((finiteInt(now, Date.now()) - startedAt) / 1000)))
+    : 0;
+  const player = state.player;
+  const hasPlayerPosition = player
+    && Number.isFinite(Number(player.x))
+    && Number.isFinite(Number(player.y));
+
+  return {
+    turn: Math.max(0, finiteInt(state.turn, 0)),
+    echo_count: echoes.length,
+    melody_progress: Math.max(0, finiteInt(state.melodyProgress, 0)),
+    attempts: Math.max(1, finiteInt(state.attempts, echoes.length + 1)),
+    rewinds: Math.max(0, finiteInt(state.rewinds, 0)),
+    mistakes: Math.max(0, finiteInt(state.mistakes, 0)),
+    time_spent_seconds: elapsedSeconds,
+    gates_open: gatesOpen,
+    plates_active: platesActive,
+    switches_latched: switchesLatched,
+    player_position: hasPlayerPosition
+      ? { x: Math.trunc(Number(player.x)), y: Math.trunc(Number(player.y)) }
+      : null,
+    recent_moves: recentMoves,
+    recent_mistakes: recentMistakes,
+  };
+}
+
+/**
+ * Turn a backend ask response into a chat message. Only a real backend reply
+ * keeps its provider name (for example "groq"). Errors fall back to local
+ * hint text and are clearly marked as a local fallback.
+ */
+export function interpretSantaResponse(response, fallbackText) {
+  const data = response && response.data;
+  const text = data && typeof data.text === 'string' ? data.text.trim() : '';
+  if (response && response.ok && text) {
+    return {
+      ok: true,
+      text,
+      provider: typeof data.provider === 'string' && data.provider.trim()
+        ? data.provider.trim()
+        : 'unknown',
+      mood: typeof data.mood === 'string' ? data.mood : '',
+      fallbackNotice: '',
+    };
+  }
+
+  let fallbackNotice = 'Showing a local hint instead.';
+  if (!response || response.unconfigured) {
+    fallbackNotice = 'Santa’s AI server is not configured. Showing a local hint instead.';
+  } else if (response.networkError) {
+    fallbackNotice = 'Santa’s AI server could not be reached. Showing a local hint instead.';
+  } else if (response.status) {
+    fallbackNotice = `Santa’s AI server returned an error (${response.status}). Showing a local hint instead.`;
+  }
+
+  return {
+    ok: false,
+    text: String(fallbackText || ''),
+    provider: 'local-fallback',
+    mood: '',
+    fallbackNotice,
+  };
+}
+
 export function resolveApiBaseUrl(explicit) {
   if (typeof explicit === 'string' && explicit.trim()) {
     return explicit.trim().replace(/\/+$/, '');
@@ -41,7 +136,9 @@ function saveSessionId(id) {
 export function createBackendClient(options = {}) {
   const baseUrl = resolveApiBaseUrl(options.baseUrl);
   const fetchImpl = options.fetch || (typeof globalThis.fetch === 'function' ? globalThis.fetch.bind(globalThis) : null);
-  const timeoutMs = Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : 6000;
+  // The server LLM timeout is 8 seconds. Leave room for session lookup and
+  // slow Groq replies so the browser does not abort a valid answer early.
+  const timeoutMs = Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : 20000;
   let sessionId = loadSessionId();
 
   function isConfigured() {
