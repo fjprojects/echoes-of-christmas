@@ -35,6 +35,8 @@ import {
 import { createEffects } from './effects.js';
 import { getSantaPose } from './santa.js';
 
+import { LEVEL_BY_ID } from '../game/campaignManifest.js';
+
 const PHASE_TO_SCREEN = Object.freeze({
   title: 'title',
   playing: 'playing',
@@ -45,23 +47,17 @@ const PHASE_TO_SCREEN = Object.freeze({
   victory: 'victory',
 });
 
-const LEVEL_MIN_ECHOES = Object.freeze({
-  'first-echo': 1,
-  'two-hands': 2,
-  'lantern-grove': 3,
-  'echo-choir': 1,
-});
-
 /**
- * Determine the intended minimum echo count from level metadata rather than
- * guessing blindly from the level index (e.g. Echo Choir needs 1 echo, not 4).
+ * Determine the intended minimum echo count strictly from central level metadata
+ * rather than guessing from the level index.
  */
 export function getLevelMinEchoes(level, levelIndex = 0) {
   if (Number.isInteger(level?.minEchoes) && level.minEchoes >= 1) {
     return level.minEchoes;
   }
-  if (level?.id && LEVEL_MIN_ECHOES[level.id] !== undefined) {
-    return LEVEL_MIN_ECHOES[level.id];
+  const meta = level?.id ? LEVEL_BY_ID[level.id] : null;
+  if (meta && Number.isInteger(meta.minEchoes) && meta.minEchoes >= 1) {
+    return meta.minEchoes;
   }
   if (Array.isArray(level?.melody) && level.melody.length > 0) {
     return 1;
@@ -144,11 +140,12 @@ export function controllerToPresentationState(controller) {
   const treeTier = screen === 'victory' || screen === 'title'
     ? 3
     : screen === 'levelComplete'
-      ? Math.min(3, (levelIndex ?? 0) + 1)
-      : (levelIndex ?? 0);
+      ? Math.min(3, Math.ceil((((levelIndex ?? 0) + 1) / 25) * 3))
+      : Math.min(2, Math.floor((levelIndex ?? 0) / 8));
 
   const recording = Array.isArray(controller.recording) ? controller.recording : [];
   const canRewind = screen === 'playing' && recording.length > 0;
+  const manifestMeta = level?.id ? LEVEL_BY_ID[level.id] : null;
 
   return {
     screen,
@@ -156,6 +153,12 @@ export function controllerToPresentationState(controller) {
     levelId: level.id,
     levelName: level.title,
     levelSubtitle: `Level ${level.number ?? (levelIndex ?? 0) + 1}`,
+    chapterId: manifestMeta?.chapterId || '',
+    chapterNumber: manifestMeta?.chapterNumber || 1,
+    chapterTitle: manifestMeta?.chapterTitle || '',
+    difficulty: manifestMeta?.difficulty || '',
+    parTurns: manifestMeta?.parTurns ?? null,
+    santaIntro: manifestMeta?.santaIntro || '',
     objective: level.objective || '',
     hint: level.hint || '',
     treeTier,

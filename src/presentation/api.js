@@ -41,19 +41,33 @@ function saveSessionId(id) {
 export function createBackendClient(options = {}) {
   const baseUrl = resolveApiBaseUrl(options.baseUrl);
   const fetchImpl = options.fetch || (typeof globalThis.fetch === 'function' ? globalThis.fetch.bind(globalThis) : null);
-  const timeoutMs = Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : 6000;
+  const timeoutMs = Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : 15000;
+  const voiceTimeoutMs = Number(options.voiceTimeoutMs) > 0 ? Number(options.voiceTimeoutMs) : 30000;
   let sessionId = loadSessionId();
 
   function isConfigured() {
-    return Boolean(baseUrl && fetchImpl);
+    // In a browser, an empty base URL means same-origin `/api/...` (Vite dev proxy
+    // or a reverse proxy), which is the zero-config local setup.
+    return Boolean(fetchImpl && (baseUrl || typeof window !== 'undefined'));
   }
 
-  async function request(path, { method = 'GET', body } = {}) {
+  function apiUrl(path) {
+    return `${baseUrl}${path}`;
+  }
+
+  async function request(path, { method = 'GET', body, signal } = {}) {
     if (!isConfigured()) return { ok: false, unconfigured: true, data: null };
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
     const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+    const onExternalAbort = () => {
+      try { controller?.abort(); } catch { /* ignore */ }
+    };
+    if (signal && controller) {
+      if (signal.aborted) controller.abort();
+      else signal.addEventListener('abort', onExternalAbort, { once: true });
+    }
     try {
-      const resp = await fetchImpl(`${baseUrl}${path}`, {
+      const resp = await fetchImpl(apiUrl(path), {
         method,
         headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
         body: body !== undefined ? JSON.stringify(body) : undefined,
@@ -65,6 +79,7 @@ export function createBackendClient(options = {}) {
       return { ok: false, networkError: true, data: null };
     } finally {
       if (timer) clearTimeout(timer);
+      if (signal) signal.removeEventListener('abort', onExternalAbort);
     }
   }
 
@@ -126,13 +141,82 @@ export function createBackendClient(options = {}) {
     return request('/api/health/');
   }
 
+  function getDialogueUrl() {
+    return isConfigured() ? apiUrl('/api/santa/dialogue/') : '';
+  }
+
+  function getVoiceUrl() {
+    return isConfigured() ? apiUrl('/api/santa/voice/') : '';
+  }
+
+  /**
+   * Synthesize Santa's line with the server-side natural TTS provider.
+   * Returns { ok, blob, provider, cached } or an honest failure message.
+   * Never pretends audio succeeded when the provider failed.
+   */
+  async function synthesizeVoice({ text, mood = 'warm', clipKey = '', signal } = {}) {
+    if (!isConfigured()) {
+      return { ok: false, unconfigured: true, message: 'Voice service is not configured; subtitles are shown.' };
+    }
+    const line = String(text || '').trim();
+    if (!line) return { ok: false, message: 'Nothing to speak.' };
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), voiceTimeoutMs) : null;
+    const onExternalAbort = () => {
+      try { controller?.abort(); } catch { /* ignore */ }
+    };
+    if (signal && controller) {
+      if (signal.aborted) return { ok: false, aborted: true, message: 'Voice request cancelled.' };
+      signal.addEventListener('abort', onExternalAbort, { once: true });
+    }
+    try {
+      const resp = await fetchImpl(apiUrl('/api/santa/voice/'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: line.slice(0, 400), mood, clip_key: String(clipKey || '').slice(0, 128) }),
+        signal: controller?.signal,
+      });
+      if (!resp.ok) {
+        const data = await resp.json().catch(() => null);
+        return {
+          ok: false,
+          status: resp.status,
+          provider: data?.provider || 'unavailable',
+          message: data?.message || 'Santa\'s natural voice is unavailable right now. Subtitles are shown instead.',
+        };
+      }
+      const blob = await resp.blob();
+      if (!blob || blob.size === 0) {
+        return { ok: false, provider: 'unavailable', message: 'The voice service returned empty audio. Subtitles are shown instead.' };
+      }
+      return {
+        ok: true,
+        blob,
+        provider: resp.headers?.get?.('X-Santa-TTS-Provider') || 'server-tts',
+        cached: resp.headers?.get?.('X-Santa-TTS-Cached') === '1',
+      };
+    } catch (err) {
+      if (signal?.aborted || err?.name === 'AbortError') {
+        return { ok: false, aborted: true, message: 'Voice request cancelled.' };
+      }
+      return { ok: false, networkError: true, message: 'Could not reach Santa\'s voice service. Subtitles are shown instead.' };
+    } finally {
+      if (timer) clearTimeout(timer);
+      if (signal) signal.removeEventListener('abort', onExternalAbort);
+    }
+  }
+
   return {
     isConfigured,
+    getBaseUrl: () => baseUrl,
     getSessionId: () => sessionId,
     ensureSession,
     askSanta,
     requestHint,
     syncProgress,
     healthCheck,
+    getDialogueUrl,
+    getVoiceUrl,
+    synthesizeVoice,
   };
 }

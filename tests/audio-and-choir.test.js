@@ -262,8 +262,9 @@ test('SFX and Santa Voice remain independent when Music is Off, and audio never 
 });
 
 test('Echo Choir starts clean with zero melody progress, rewind creates expected echo, and 14-turn solve succeeds', () => {
+  const choirIdx = LEVELS.findIndex((lvl) => lvl.id === 'echo-choir');
   const controller = new GameController(LEVELS);
-  controller.selectLevel(3); // Echo Choir
+  controller.selectLevel(choirIdx); // Echo Choir
 
   let snap = controllerToPresentationState(controller);
   assert.equal(snap.levelId, 'echo-choir');

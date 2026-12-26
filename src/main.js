@@ -2,7 +2,7 @@ import './styles.css';
 
 import { ACTIONS } from './game/actions.js';
 import { GameController, PHASES } from './game/gameController.js';
-import { LEVELS } from './game/levels.js';
+import { CHAPTERS, LEVELS, LEVEL_BY_ID } from './game/levels.js';
 import { createAudio } from './presentation/audio.js';
 import {
   controllerToPresentationState,
@@ -45,16 +45,30 @@ const ACTION_DIRECTIONS = Object.freeze({
 });
 
 const UI_LEVELS = Object.freeze(
-  LEVELS.map((level, index) => ({
-    index,
-    id: level.id,
-    name: level.title,
-    subtitle: `Level ${level.number ?? index + 1}`,
-    treeTier: index + 1,
-    minEchoes: index + 1,
-    idea: level.objective,
-    objective: level.objective,
-  })),
+  LEVELS.map((level, index) => {
+    const meta = LEVEL_BY_ID[level.id] || {};
+    return {
+      index,
+      id: level.id,
+      name: level.title,
+      subtitle: `Level ${level.number ?? index + 1}`,
+      treeTier: index + 1,
+      minEchoes: meta.minEchoes ?? level.minEchoes ?? 1,
+      idea: level.objective,
+      objective: level.objective,
+      santaIntro: meta.santaIntro || '',
+      challenge: meta.challenge || '',
+      hint: level.hint || '',
+      chapterId: meta.chapterId || '',
+      chapterNumber: meta.chapterNumber || 1,
+      chapterTitle: meta.chapterTitle || '',
+      chapterReward: meta.chapterReward || '',
+      chapterCompletion: meta.chapterCompletion || '',
+      difficulty: meta.difficulty || '',
+      parTurns: meta.parTurns ?? null,
+      unlockAfter: meta.unlockAfter ?? null,
+    };
+  }),
 );
 
 const canvas = document.getElementById('game-canvas');
@@ -71,12 +85,41 @@ const controller = new GameController(LEVELS);
 const audio = createAudio();
 const renderer = createRenderer(canvas);
 
-// Per-session campaign totals shown on the level select and victory screens.
+const PROGRESS_STORAGE_KEY = 'echoes-of-christmas-progress';
+
+function loadBestTurns() {
+  const best = {};
+  try {
+    const raw = window.localStorage?.getItem(PROGRESS_STORAGE_KEY);
+    if (!raw) return best;
+    const parsed = JSON.parse(raw);
+    if (parsed?.bestTurns && typeof parsed.bestTurns === 'object') {
+      for (const [id, value] of Object.entries(parsed.bestTurns)) {
+        const n = Number(value);
+        if (Number.isFinite(n) && n > 0) best[id] = Math.round(n);
+      }
+    }
+  } catch {
+    // Ignore storage read errors in restricted browsers.
+  }
+  return best;
+}
+
+// Per-session campaign totals and persistent best-turn records.
 const solvedStats = new Map();
+let bestTurnsById = loadBestTurns();
 
 let hintVisible = false;
 let lastDirection = 'down';
 let ui = null;
+let actionSeq = 0;
+let lastAction = null;
+
+function recordAction(type, details = {}) {
+  actionSeq += 1;
+  lastAction = { seq: actionSeq, type, ...details };
+  return lastAction;
+}
 
 function getCampaignStats() {
   const entries = [...solvedStats.values()];
@@ -84,6 +127,7 @@ function getCampaignStats() {
     totalTurns: entries.reduce((sum, entry) => sum + entry.turns, 0),
     totalEchoes: entries.reduce((sum, entry) => sum + entry.echoes, 0),
     completedLevels: [...solvedStats.keys()],
+    bestTurns: { ...bestTurnsById },
   };
 }
 
@@ -114,6 +158,7 @@ function buildSnapshot() {
 
   snapshot.hint = hintVisible ? snapshot.hint : '';
   snapshot.stats = getCampaignStats();
+  snapshot.lastAction = lastAction;
   return snapshot;
 }
 
@@ -124,10 +169,16 @@ function sync() {
 }
 
 function recordSolvedLevel() {
-  solvedStats.set(controller.level.id, {
-    turns: controller.tick,
+  const levelId = controller.level.id;
+  const turns = controller.tick;
+  solvedStats.set(levelId, {
+    turns,
     echoes: controller.echoCount,
   });
+  const prevBest = bestTurnsById[levelId];
+  if (!Number.isFinite(prevBest) || turns < prevBest) {
+    bestTurnsById[levelId] = turns;
+  }
 }
 
 function processEngineEvents(events = []) {
@@ -179,6 +230,13 @@ function performAction(action) {
   const direction = ACTION_DIRECTIONS[action];
   if (direction) lastDirection = direction;
 
+  recordAction('action', {
+    action,
+    actionName: String(action || '').toLowerCase(),
+    events: Array.isArray(result.events) ? result.events : [],
+    solved: Boolean(result.solved),
+  });
+
   if (result.solved) {
     recordSolvedLevel();
   }
@@ -201,6 +259,7 @@ function rewindTimeline() {
 
   audio.play('rewind');
   lastDirection = 'down';
+  recordAction('rewind', { events: Array.isArray(result.events) ? result.events : [] });
   sync();
   return true;
 }
@@ -228,9 +287,17 @@ function playFromStart() {
 
   if (controller.phase === PHASES.TITLE || controller.phase === PHASES.COMPLETE) {
     solvedStats.clear();
+    try {
+      if (!window.localStorage?.getItem(PROGRESS_STORAGE_KEY)) {
+        bestTurnsById = {};
+      }
+    } catch {
+      // Ignore storage access errors.
+    }
   }
 
   controller.startGame();
+  recordAction('levelStart', { source: 'play', levelIndex: controller.levelIndex });
   sync();
 }
 
@@ -245,6 +312,7 @@ function selectLevelFromUI(levelIndex) {
   ui.stopTutorial();
   hintVisible = false;
   lastDirection = 'down';
+  recordAction('levelStart', { source: 'select', levelIndex: controller.levelIndex });
   sync();
 }
 
@@ -255,6 +323,11 @@ function nextLevelFromUI() {
   ui.stopTutorial();
   hintVisible = false;
   lastDirection = 'down';
+  recordAction('levelStart', {
+    source: result.complete ? 'campaignComplete' : 'next',
+    levelIndex: controller.levelIndex,
+    complete: Boolean(result.complete),
+  });
   sync();
 
   if (result.complete) {
@@ -270,6 +343,7 @@ function restartRoomFromUI() {
   hintVisible = false;
   lastDirection = 'down';
   audio.play('restart');
+  recordAction('restart', { levelIndex: controller.levelIndex });
   sync();
 }
 
@@ -278,6 +352,7 @@ function returnToTitleFromUI() {
   ui.stopTutorial();
   hintVisible = false;
   lastDirection = 'down';
+  recordAction('title', {});
   sync();
 }
 
@@ -288,6 +363,7 @@ function setMuted(muted) {
 
 ui = createGameUI(uiRoot, {
   levels: UI_LEVELS,
+  chapters: CHAPTERS,
   muted: audio.isMuted(),
   onPlay: playFromStart,
   onSelectLevel: selectLevelFromUI,

@@ -32,7 +32,12 @@ def get_current_level(level_id: str) -> dict:
         "id": level["id"],
         "number": level["number"],
         "title": level["title"],
+        "chapter": level.get("chapterTitle", ""),
+        "difficulty": level.get("difficulty", ""),
+        "challenge": level.get("challenge", ""),
         "mechanics": level["mechanics"],
+        "why_player_is_here": level.get("why", ""),
+        "first_step": level.get("first_step", ""),
         "min_echoes": level["min_echoes"],
     }
 
@@ -42,6 +47,10 @@ def get_level_objective(level_id: str) -> dict:
     return {
         "level_id": level["id"],
         "objective": level["objective"],
+        "chapter": level.get("chapterTitle", ""),
+        "challenge": level.get("challenge", ""),
+        "why_player_is_here": level.get("why", ""),
+        "first_step": level.get("first_step", ""),
         "gates": level["gates"],
         "melody": level["melody"],
     }

@@ -26,8 +26,55 @@ def _get_session_or_none(session_id: str | None):
         return None
 
 
+def _get_conversation_history(session, limit: int = 8) -> list[dict]:
+    """Return recent turns oldest-first so Santa can remember earlier questions."""
+    if not session:
+        return []
+    rows = list(
+        SantaConversation.objects.filter(session=session).order_by("-created_at")[:limit]
+    )
+    rows.reverse()
+    return [
+        {
+            "role": row.role,
+            "text": row.text,
+            "level_id": row.level_id,
+            "provider": row.provider,
+        }
+        for row in rows
+    ]
+
+
+def _live_ai_flag(provider: str) -> bool:
+    return provider in {"groq", "openai"}
+
+
+# Bump when the AI prompt/rules change so stale live replies are not replayed.
+PROMPT_CACHE_VERSION = "2026-12-26-v3"
+
+
 def _make_cache_key(req: SantaDialogueRequest) -> str:
-    base = f"{req.level_id}|{req.type}|{req.progress_tag}|{req.guidance_mode}|{req.progress.melody_progress}|{req.progress.mistakes}"
+    if req.type == "encouragement":
+        # Reactions depend on the exact board state (echoes, gates, plates, bells).
+        progress = req.progress
+        state_bits = "|".join(
+            [
+                req.progress_tag,
+                str(progress.turn),
+                str(progress.echo_count),
+                str(progress.melody_progress),
+                str(progress.mistakes),
+                ",".join(f"{k}={int(v)}" for k, v in sorted(progress.gates_open.items())),
+                ",".join(f"{k}={int(v)}" for k, v in sorted(progress.plates_active.items())),
+                ",".join(f"{k}={int(v)}" for k, v in sorted(progress.switches_latched.items())),
+            ]
+        )
+        base = f"{PROMPT_CACHE_VERSION}|{req.level_id}|{req.type}|{req.guidance_mode}|{state_bits}"
+    else:
+        base = (
+            f"{PROMPT_CACHE_VERSION}|{req.level_id}|{req.type}|{req.progress_tag}|"
+            f"{req.guidance_mode}|{req.progress.melody_progress}|{req.progress.mistakes}"
+        )
     digest = hashlib.sha256(base.encode("utf-8")).hexdigest()[:24]
     return f"santa:{digest}"
 
@@ -75,6 +122,7 @@ class SantaDialogueView(APIView):
             cached_mem = cache.get(cache_key)
             if cached_mem:
                 cached_mem["cached"] = True
+                cached_mem["is_live_ai"] = _live_ai_flag(str(cached_mem.get("provider", "")))
                 return Response(cached_mem)
             db_hit = DialogueCache.objects.filter(cache_key=cache_key).first()
             if db_hit:
@@ -84,6 +132,7 @@ class SantaDialogueView(APIView):
                     "text": db_hit.text,
                     "mood": db_hit.mood,
                     "provider": db_hit.provider,
+                    "is_live_ai": _live_ai_flag(db_hit.provider),
                     "cached": True,
                     "guidance_level": req.guidance_mode,
                     "tools_used": [],
@@ -93,7 +142,8 @@ class SantaDialogueView(APIView):
                 cache.set(cache_key, payload, timeout=300)
                 return Response(payload)
 
-        result = run_santa_agent(req)
+        history = _get_conversation_history(session)
+        result = run_santa_agent(req, history=history)
         payload = result.model_dump()
 
         if cacheable:
@@ -132,9 +182,10 @@ class SantaHintView(APIView):
             guidance_mode=hint_req.guidance_mode,
             progress=hint_req.progress,
         )
-        result = run_santa_agent(req)
+        session = _get_session_or_none(hint_req.session_id)
+        result = run_santa_agent(req, history=_get_conversation_history(session))
         payload = result.model_dump()
-        _persist_conversation(_get_session_or_none(hint_req.session_id), req, payload)
+        _persist_conversation(session, req, payload)
         return Response(payload)
 
 
@@ -154,9 +205,10 @@ class SantaAskView(APIView):
         if req.level_id not in LEVEL_CATALOG:
             return Response({"error": "Unknown level_id."}, status=status.HTTP_400_BAD_REQUEST)
 
-        result = run_santa_agent(req)
+        session = _get_session_or_none(req.session_id)
+        result = run_santa_agent(req, history=_get_conversation_history(session))
         payload = result.model_dump()
-        _persist_conversation(_get_session_or_none(req.session_id), req, payload)
+        _persist_conversation(session, req, payload)
         return Response(payload)
 
 

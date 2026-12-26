@@ -110,17 +110,20 @@ test('controllerToPresentationState maps title, gameplay, pause, and level-compl
 });
 
 test('controllerToPresentationState includes multi-plate gates, switches, and victory state', () => {
-  const controller = new GameController(LEVELS);
+  const originalFour = ['first-echo', 'two-hands', 'lantern-grove', 'echo-choir'].map((id) =>
+    LEVELS.find((lvl) => lvl.id === id),
+  );
+  const controller = new GameController(originalFour);
 
   controller.selectLevel(2);
   let snapshot = controllerToPresentationState(controller);
-  const level3 = LEVELS[2];
+  const level3 = originalFour[2];
 
   assert.equal(snapshot.screen, 'playing');
   assert.equal(snapshot.levelIndex, 2);
   assert.equal(snapshot.levelId, 'lantern-grove');
   assert.equal(snapshot.levelName, level3.title);
-  assert.equal(snapshot.levelSubtitle, 'Level 3');
+  assert.equal(snapshot.levelSubtitle, 'Level 11');
   assert.equal(snapshot.minEchoes, 3);
   assert.equal(snapshot.gridWidth, 15);
   assert.equal(snapshot.gridHeight, 11);
@@ -164,7 +167,7 @@ test('controllerToPresentationState includes multi-plate gates, switches, and vi
   playAll(controller, L3_SOLVE);
   snapshot = controllerToPresentationState(controller);
   assert.equal(snapshot.screen, 'levelComplete');
-  assert.equal(snapshot.treeTier, 3);
+  assert.equal(snapshot.treeTier, 1);
   assert.equal(snapshot.turn, 31);
 
   const next = controller.nextLevel();
@@ -175,7 +178,7 @@ test('controllerToPresentationState includes multi-plate gates, switches, and vi
   assert.equal(snapshot.levelIndex, 3);
   assert.equal(snapshot.levelId, 'echo-choir');
   assert.equal(snapshot.levelName, 'The Echo Choir');
-  assert.equal(snapshot.levelSubtitle, 'Level 4');
+  assert.equal(snapshot.levelSubtitle, 'Level 16');
   assert.equal(snapshot.gridWidth, 12);
   assert.equal(snapshot.gridHeight, 3);
   assert.equal(snapshot.gates[0].open, false);
@@ -186,7 +189,7 @@ test('controllerToPresentationState includes multi-plate gates, switches, and vi
   snapshot = controllerToPresentationState(controller);
   assert.equal(snapshot.screen, 'levelComplete');
   assert.equal(snapshot.turn, 14);
-  assert.equal(snapshot.treeTier, 3);
+  assert.equal(snapshot.treeTier, 1);
   assert.equal(snapshot.gates[0].open, true);
 
   const complete = controller.nextLevel();
