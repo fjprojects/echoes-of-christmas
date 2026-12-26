@@ -657,6 +657,7 @@ export function createGameUI(root, options = {}) {
     onReturnToTitle: options.onReturnToTitle || (() => {}),
     onTutorialComplete: options.onTutorialComplete || (() => {}),
     onUiSound: options.onUiSound || (() => {}),
+    onLayoutChange: options.onLayoutChange || (() => {}),
   };
 
   let state = {
@@ -699,7 +700,11 @@ export function createGameUI(root, options = {}) {
   let lastMelodyProgress = 0;
   let lastModalView = null;
   let santaVisible = false;
+  let santaCollapsed = false;
   let santaText = '';
+  let layoutRafId = 0;
+  let layoutResizeObserver = null;
+  let lastReportedInsets = '';
   let santaCardMeta = {
     provider: 'script-fallback',
     isLiveAi: false,
@@ -777,39 +782,42 @@ export function createGameUI(root, options = {}) {
     </div>
 
     <div class="eoc-bottom-dock" data-role="bottom-dock">
-      <div class="eoc-level-brief" data-role="level-brief" hidden aria-label="Room briefing" role="note">
-        <div class="eoc-level-brief-head">
-          <span class="eoc-level-brief-kicker">Before you step in</span>
-          <button type="button" class="eoc-btn eoc-btn-primary eoc-btn-sm" data-action="dismiss-level-brief">Got It</button>
+      <aside class="eoc-companion-rail" data-role="companion-rail" hidden aria-label="Santa guide and dialogue">
+        <div class="eoc-level-brief" data-role="level-brief" hidden aria-label="Room briefing" role="note">
+          <div class="eoc-level-brief-head">
+            <span class="eoc-level-brief-kicker">Before you step in</span>
+            <button type="button" class="eoc-btn eoc-btn-primary eoc-btn-sm" data-action="dismiss-level-brief">Got It</button>
+          </div>
+          <div class="eoc-level-brief-lines">
+            <p><strong>Why you are here:</strong> <span data-brief="why"></span></p>
+            <p><strong>Your goal:</strong> <span data-brief="goal"></span></p>
+            <p><strong>How this room works:</strong> <span data-brief="how"></span></p>
+            <p><strong>First step:</strong> <span data-brief="first"></span></p>
+          </div>
         </div>
-        <div class="eoc-level-brief-lines">
-          <p><strong>Why you are here:</strong> <span data-brief="why"></span></p>
-          <p><strong>Your goal:</strong> <span data-brief="goal"></span></p>
-          <p><strong>How this room works:</strong> <span data-brief="how"></span></p>
-          <p><strong>First step:</strong> <span data-brief="first"></span></p>
+
+        <div class="eoc-santa-card" data-role="santa-card" hidden aria-label="Santa storyteller">
+          <div class="eoc-santa-avatar">${ICONS.santa}</div>
+          <div class="eoc-santa-body">
+            <div class="eoc-santa-top">
+              <span class="eoc-santa-name">Santa</span>
+              <div class="eoc-santa-controls">
+                <button type="button" class="eoc-santa-btn eoc-santa-detail-btn" data-action="santa-voice" aria-pressed="true">Voice: On</button>
+                <button type="button" class="eoc-santa-btn eoc-santa-detail-btn" data-action="santa-replay">Replay</button>
+                <button type="button" class="eoc-santa-btn eoc-santa-detail-btn" data-action="santa-skip">Skip</button>
+                <button type="button" class="eoc-santa-btn eoc-santa-collapse-btn" data-action="santa-collapse" aria-expanded="true" aria-label="Minimize Santa dialogue">Hide</button>
+              </div>
+            </div>
+            <div class="eoc-santa-meta">
+              ${renderSourceBadgeMarkup(santaCardMeta, 'santa-card-source')}
+              ${renderVoiceStatusMarkup()}
+            </div>
+            <p class="eoc-santa-text" data-role="santa-text" role="status" aria-live="polite"></p>
+          </div>
         </div>
-      </div>
+      </aside>
 
       <div class="eoc-glass eoc-melody-bar" data-role="melody-bar" hidden aria-live="polite" aria-label="Melody progress"></div>
-
-      <div class="eoc-santa-card" data-role="santa-card" hidden aria-label="Santa storyteller">
-        <div class="eoc-santa-avatar">${ICONS.santa}</div>
-        <div class="eoc-santa-body">
-          <div class="eoc-santa-top">
-            <span class="eoc-santa-name">Santa</span>
-            <div class="eoc-santa-controls">
-              <button type="button" class="eoc-santa-btn" data-action="santa-voice" aria-pressed="true">Voice: On</button>
-              <button type="button" class="eoc-santa-btn" data-action="santa-replay">Replay</button>
-              <button type="button" class="eoc-santa-btn" data-action="santa-skip">Skip</button>
-            </div>
-          </div>
-          <div class="eoc-santa-meta">
-            ${renderSourceBadgeMarkup(santaCardMeta, 'santa-card-source')}
-            ${renderVoiceStatusMarkup()}
-          </div>
-          <p class="eoc-santa-text" data-role="santa-text" role="status" aria-live="polite"></p>
-        </div>
-      </div>
 
       <div class="eoc-whisper" data-role="whisper" aria-live="polite"></div>
 
@@ -869,6 +877,7 @@ export function createGameUI(root, options = {}) {
   const elEchoCount = root.querySelector('[data-role="echo-count"]');
   const elEchoGoal = root.querySelector('[data-role="echo-goal"]');
   const elEchoPips = root.querySelector('[data-role="echo-pips"]');
+  const elCompanionRail = root.querySelector('[data-role="companion-rail"]');
   const elLevelBrief = root.querySelector('[data-role="level-brief"]');
   const elMelodyBar = root.querySelector('[data-role="melody-bar"]');
   const elSantaCard = root.querySelector('[data-role="santa-card"]');
@@ -1213,6 +1222,87 @@ export function createGameUI(root, options = {}) {
     updateMuteButton();
     updateRewindButton();
     renderSantaCard();
+    scheduleLayoutMeasure();
+  }
+
+  function syncCompanionRailVisibility() {
+    if (!elCompanionRail) return;
+    const hasBrief = Boolean(elLevelBrief && !elLevelBrief.hidden);
+    const hasSanta = Boolean(elSantaCard && !elSantaCard.hidden);
+    elCompanionRail.hidden = !(hasBrief || hasSanta);
+    root.classList.toggle('has-companion-rail', hasBrief || hasSanta);
+  }
+
+  function measureSafeInsetsNow() {
+    layoutRafId = 0;
+    const vw = typeof window !== 'undefined' ? (window.innerWidth || 1280) : 1280;
+    const vh = typeof window !== 'undefined' ? (window.innerHeight || 720) : 720;
+
+    if (state.screen === 'title' || state.screen === 'victory' || state.screen === 'levelComplete') {
+      const zero = { top: 0, right: 0, bottom: 0, left: 0 };
+      const key = '0,0,0,0';
+      if (key !== lastReportedInsets) {
+        lastReportedInsets = key;
+        callbacks.onLayoutChange(zero);
+      }
+      return;
+    }
+
+    const hudRect = elHud?.getBoundingClientRect();
+    const bottomRect = elBottom?.getBoundingClientRect();
+    const top = hudRect && hudRect.height > 0 ? Math.ceil(hudRect.bottom) : 0;
+
+    // Position the desktop side rail strictly between top HUD and bottom dock.
+    const isSideMode = vw >= 1080 && vh >= 560;
+    if (elCompanionRail) {
+      const hudClearance = Math.max(16, top + 12);
+      const dockControlsEl = elBottom?.querySelector('.eoc-controls-bar');
+      const dockControlsRect = dockControlsEl?.getBoundingClientRect();
+      const dockClearance = dockControlsRect && dockControlsRect.height > 0
+        ? Math.max(16, Math.ceil(vh - dockControlsRect.top) + 12)
+        : 92;
+      root.style.setProperty('--eoc-hud-clearance', `${hudClearance}px`);
+      root.style.setProperty('--eoc-dock-clearance', `${dockClearance}px`);
+    }
+
+    let right = 0;
+    let bottom = 0;
+    if (isSideMode) {
+      // In side mode, bottom dock holds only controls/whisper/melody bar (rail is on the right).
+      const controlsRect = elBottom?.querySelector('.eoc-controls-bar')?.getBoundingClientRect();
+      const melodyRect = elMelodyBar && !elMelodyBar.hidden ? elMelodyBar.getBoundingClientRect() : null;
+      const whisperRect = elWhisper && elWhisper.classList.contains('is-visible') ? elWhisper.getBoundingClientRect() : null;
+      let bottomTop = controlsRect && controlsRect.height > 0 ? controlsRect.top : vh;
+      if (melodyRect && melodyRect.height > 0) bottomTop = Math.min(bottomTop, melodyRect.top);
+      if (whisperRect && whisperRect.height > 0) bottomTop = Math.min(bottomTop, whisperRect.top);
+      bottom = Math.max(0, Math.ceil(vh - bottomTop));
+
+      if (elCompanionRail && !elCompanionRail.hidden) {
+        const railRect = elCompanionRail.getBoundingClientRect();
+        if (railRect.width > 0) {
+          right = Math.max(0, Math.ceil(vw - railRect.left));
+        }
+      }
+    } else if (bottomRect && bottomRect.height > 0) {
+      bottom = Math.max(0, Math.ceil(vh - bottomRect.top));
+    }
+
+    const next = { top, right, bottom, left: 0 };
+    const key = `${next.top},${next.right},${next.bottom},${next.left}`;
+    if (key !== lastReportedInsets) {
+      lastReportedInsets = key;
+      callbacks.onLayoutChange(next);
+    }
+  }
+
+  function scheduleLayoutMeasure() {
+    if (typeof window === 'undefined') return;
+    if (layoutRafId) return;
+    if (typeof window.requestAnimationFrame === 'function') {
+      layoutRafId = window.requestAnimationFrame(measureSafeInsetsNow);
+    } else {
+      layoutRafId = window.setTimeout(measureSafeInsetsNow, 16);
+    }
   }
 
   function buildCopyFeedbackMarkup() {
@@ -1226,9 +1316,16 @@ export function createGameUI(root, options = {}) {
 
   function renderSantaCard() {
     if (!elSantaCard || !elSantaText) return;
-    const show = santaVisible && Boolean(santaText) && state.screen === 'playing' && !modalView;
+    const show = santaVisible && Boolean(santaText) && state.screen === 'playing' && !modalView && !santaChatOpen;
     elSantaCard.hidden = !show;
+    elSantaCard.classList.toggle('is-collapsed', santaCollapsed);
     elSantaText.textContent = santaText;
+    const collapseBtn = elSantaCard.querySelector('[data-action="santa-collapse"]');
+    if (collapseBtn) {
+      collapseBtn.textContent = santaCollapsed ? 'Show' : 'Hide';
+      collapseBtn.setAttribute('aria-expanded', santaCollapsed ? 'false' : 'true');
+      collapseBtn.setAttribute('aria-label', santaCollapsed ? 'Show Santa dialogue' : 'Minimize Santa dialogue');
+    }
     const sourceBadge = elSantaCard.querySelector('[data-role="santa-card-source"]');
     if (sourceBadge) {
       sourceBadge.textContent = santaCardMeta.label;
@@ -1240,7 +1337,9 @@ export function createGameUI(root, options = {}) {
       voiceBtn.textContent = `Voice: ${voiceOn ? 'On' : 'Off'}`;
       voiceBtn.setAttribute('aria-pressed', voiceOn ? 'true' : 'false');
     }
+    syncCompanionRailVisibility();
     updateVoiceStatusDom();
+    scheduleLayoutMeasure();
   }
 
   function applySantaAvatarPose(pose) {
@@ -3058,6 +3157,10 @@ export function createGameUI(root, options = {}) {
       case 'copy-report':
         void handleCopyRunReport();
         break;
+      case 'santa-collapse':
+        santaCollapsed = !santaCollapsed;
+        renderSantaCard();
+        break;
       case 'dismiss-level-brief':
         levelBriefDismissed = true;
         renderHud();
@@ -3164,10 +3267,20 @@ export function createGameUI(root, options = {}) {
   root.addEventListener('input', onInput);
   root.addEventListener('submit', onSubmit);
   window.addEventListener('keydown', onKeyDown);
+  const onViewportResize = () => scheduleLayoutMeasure();
+  window.addEventListener('resize', onViewportResize);
+
+  if (typeof ResizeObserver !== 'undefined') {
+    layoutResizeObserver = new ResizeObserver(() => scheduleLayoutMeasure());
+    for (const el of [elHud, elCompanionRail, elBottom, elLevelBrief, elSantaCard]) {
+      if (el) layoutResizeObserver.observe(el);
+    }
+  }
 
   // Initial render
   renderHud();
   renderOverlay();
+  scheduleLayoutMeasure();
 
   return {
     updateState,
@@ -3207,6 +3320,16 @@ export function createGameUI(root, options = {}) {
       root.removeEventListener('input', onInput);
       root.removeEventListener('submit', onSubmit);
       window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('resize', onViewportResize);
+      if (layoutResizeObserver) {
+        layoutResizeObserver.disconnect();
+        layoutResizeObserver = null;
+      }
+      if (layoutRafId) {
+        if (typeof window.cancelAnimationFrame === 'function') window.cancelAnimationFrame(layoutRafId);
+        else window.clearTimeout(layoutRafId);
+        layoutRafId = 0;
+      }
       autoAnimateControllers = [];
       root.innerHTML = '';
     },
