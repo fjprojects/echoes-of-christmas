@@ -379,6 +379,7 @@ ui = createGameUI(uiRoot, {
   },
   onReturnToTitle: returnToTitleFromUI,
   onUiSound: (eventName) => audio.play(eventName),
+  onLayoutChange: (insets) => renderer.setInsets(insets),
 });
 
 function isTutorialOpen() {
