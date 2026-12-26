@@ -7,8 +7,8 @@ levels. Never exposes database credentials or destructive gameplay actions.
 Run locally:
     python backend/mcp_server.py
 """
-from pathlib import Path
 import sys
+from pathlib import Path
 
 BACKEND_DIR = Path(__file__).resolve().parent
 if str(BACKEND_DIR) not in sys.path:

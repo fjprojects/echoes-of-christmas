@@ -10,7 +10,7 @@
 
 import { getActiveAudio } from './audio.js';
 import { createBackendClient } from './api.js';
-import { createSantaStoryteller, getSantaPose, setSantaPose } from './santa.js';
+import { createSantaStoryteller, describeProvider, getSantaPose, setSantaPose } from './santa.js';
 import {
   BUILD_ID,
   PROTOTYPE_ID,
@@ -41,23 +41,118 @@ function saveHasVisited() {
   } catch { /* ignore */ }
 }
 
-function loadSavedProgress() {
+const LEGACY_FOUR_LEVEL_IDS = ['first-echo', 'two-hands', 'lantern-grove', 'echo-choir'];
+
+export function computeUnlockedLevelIds(levels = [], completedIds = [], extraUnlockedIds = []) {
+  const completed = new Set(completedIds.filter((id) => typeof id === 'string'));
+  const unlocked = new Set(extraUnlockedIds.filter((id) => typeof id === 'string'));
+
+  for (let i = 0; i < levels.length; i += 1) {
+    const lvl = levels[i];
+    if (!lvl?.id) continue;
+    if (i === 0 || completed.has(lvl.id)) {
+      unlocked.add(lvl.id);
+      continue;
+    }
+    const req = lvl.unlockAfter;
+    if (!req) {
+      const prev = levels[i - 1];
+      if (!prev || completed.has(prev.id)) unlocked.add(lvl.id);
+    } else if (completed.has(req)) {
+      unlocked.add(lvl.id);
+    }
+  }
+  return [...unlocked];
+}
+
+export function migrateSavedProgress(parsed, levels = []) {
+  if (!parsed || typeof parsed !== 'object') return null;
+
+  const isLegacy = parsed.version !== 2;
+  const byId = new Map(levels.map((lvl, idx) => [lvl.id, idx]));
+
+  const rawCompleted = Array.isArray(parsed.completedLevels) ? parsed.completedLevels : [];
+  const completedSet = new Set();
+  for (const entry of rawCompleted) {
+    if (typeof entry === 'string' && (byId.has(entry) || levels.length === 0)) {
+      completedSet.add(entry);
+    } else if (Number.isInteger(entry) && entry >= 0) {
+      if (isLegacy && LEGACY_FOUR_LEVEL_IDS[entry]) {
+        completedSet.add(LEGACY_FOUR_LEVEL_IDS[entry]);
+      } else if (levels[entry]?.id) {
+        completedSet.add(levels[entry].id);
+      }
+    }
+  }
+
+  let resolvedIndex = 0;
+  let resolvedId = typeof parsed.levelId === 'string' ? parsed.levelId : '';
+  if (resolvedId && byId.has(resolvedId)) {
+    resolvedIndex = byId.get(resolvedId);
+  } else if (Number.isInteger(parsed.levelIndex) && parsed.levelIndex >= 0) {
+    if (isLegacy && LEGACY_FOUR_LEVEL_IDS[parsed.levelIndex] && byId.has(LEGACY_FOUR_LEVEL_IDS[parsed.levelIndex])) {
+      resolvedId = LEGACY_FOUR_LEVEL_IDS[parsed.levelIndex];
+      resolvedIndex = byId.get(resolvedId);
+    } else if (levels.length > 0) {
+      resolvedIndex = Math.min(levels.length - 1, parsed.levelIndex);
+      resolvedId = levels[resolvedIndex]?.id || '';
+    } else {
+      resolvedIndex = parsed.levelIndex;
+    }
+  } else if (levels[0]?.id) {
+    resolvedId = levels[0].id;
+  }
+
+  const bestTurns = {};
+  if (parsed.bestTurns && typeof parsed.bestTurns === 'object') {
+    for (const [key, val] of Object.entries(parsed.bestTurns)) {
+      const n = Number(val);
+      if (Number.isFinite(n) && n > 0) bestTurns[key] = Math.round(n);
+    }
+  }
+
+  const completedLevels = [...completedSet];
+  const hasProgress = Boolean(
+    parsed.hasProgress
+    || completedLevels.length > 0
+    || resolvedIndex > 0
+    || (parsed.turn ?? 0) > 0
+    || (parsed.echoCount ?? 0) > 0,
+  );
+  if (!hasProgress) return null;
+
+  const extraUnlocked = Array.isArray(parsed.unlockedLevelIds) ? parsed.unlockedLevelIds.slice() : [];
+  if (resolvedId) extraUnlocked.push(resolvedId);
+  // Legacy players who completed an old opener keep all original 4 openers reachable.
+  if (isLegacy && completedLevels.some((id) => LEGACY_FOUR_LEVEL_IDS.includes(id))) {
+    for (const legacyId of LEGACY_FOUR_LEVEL_IDS) {
+      if (byId.has(legacyId)) extraUnlocked.push(legacyId);
+    }
+  }
+
+  const unlockedLevelIds = levels.length > 0
+    ? computeUnlockedLevelIds(levels, completedLevels, extraUnlocked)
+    : [...new Set(extraUnlocked)];
+
+  return {
+    version: 2,
+    levelId: resolvedId,
+    levelIndex: resolvedIndex,
+    completedLevels,
+    unlockedLevelIds,
+    bestTurns,
+    turn: Number(parsed.turn ?? 0),
+    echoCount: Number(parsed.echoCount ?? 0),
+    levelName: (levels[resolvedIndex]?.name || (typeof parsed.levelName === 'string' ? parsed.levelName : '')),
+  };
+}
+
+function loadSavedProgress(levels = []) {
   try {
     const raw = typeof window !== 'undefined' ? window.localStorage?.getItem(PROGRESS_STORAGE_KEY) : null;
     if (!raw) return null;
     const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object') return null;
-    const levelIndex = Number.isInteger(parsed.levelIndex) ? Math.max(0, parsed.levelIndex) : 0;
-    const completedLevels = Array.isArray(parsed.completedLevels) ? parsed.completedLevels : [];
-    const hasProgress = Boolean(parsed.hasProgress || completedLevels.length > 0 || levelIndex > 0 || (parsed.turn ?? 0) > 0 || (parsed.echoCount ?? 0) > 0);
-    if (!hasProgress) return null;
-    return {
-      levelIndex,
-      completedLevels,
-      turn: Number(parsed.turn ?? 0),
-      echoCount: Number(parsed.echoCount ?? 0),
-      levelName: typeof parsed.levelName === 'string' ? parsed.levelName : '',
-    };
+    return migrateSavedProgress(parsed, levels);
   } catch {
     return null;
   }
@@ -176,37 +271,304 @@ function saveTutorialSeen() {
   }
 }
 
-function getTutorialSteps() {
-  return [
+/**
+ * Per-level story onboarding. Every level must clearly answer:
+ * Why am I here? What is my goal? How does this room work? What is my first step?
+ * The four chapter-opening levels get tailored wording; every other room in the
+ * campaign falls back to facts from the level metadata below.
+ */
+export const LEVEL_BRIEFS = Object.freeze({
+  'first-echo': {
+    why: "Mistlewick's Great Everlight went dark tonight, and this first locked gate is blocking the path to the village tree. Only a glowing echo can hold it open.",
+    goal: 'Stand on plate A with an echo holding it, walk through gate 1, and reach the Christmas tree.',
+    how: 'A pressure plate keeps its gate open only while someone stands on it. Press R to rewind: your last walk becomes a glowing echo that repeats every step you took.',
+    first: 'Press Right (or D) twice to stand on plate A, then press R to rewind and leave your echo there.',
+  },
+  'two-hands': {
+    why: 'The path deeper into Mistlewick needs two helpers at once, so this room teaches you to build a little team of echoes.',
+    goal: 'Hold plate A and plate B at the same time to open gate 2, then walk through to the tree.',
+    how: 'Each echo repeats one earlier walk. Leave your first echo on plate A, then use the next try to reach plate B and press R again so both plates are held together.',
+    first: 'Walk right onto plate A and press R to leave your first echo holding it.',
+  },
+  'lantern-grove': {
+    why: 'A frosty grove hides an old brass lantern that warms the way to the next piece of Mistlewick’s light, but its last gate needs teamwork.',
+    goal: 'Light lantern K and keep plate C held to open gate 3, then reach the tree in the grove.',
+    how: 'A lantern stays lit for the rest of the attempt once you touch it. Echoes can hold plates A and B while you pass through; then leave an echo on plate C while you touch lantern K.',
+    first: 'Walk up to plate A and press R so your first echo can hold gate 1 open.',
+  },
+  'echo-choir': {
+    why: 'The final gate to the Great Everlight only opens for the Echo Choir: the bells must sing C, then G, then E in exactly that order.',
+    goal: 'Play the bells in order — C, then G, then E — then walk through the open gate to the tree.',
+    how: 'You cannot reach C first on your own because G and E sit between you and C. Walk past them to C, press R to leave an echo, and wait: your echo rings C first while you step on G and then E. An echo repeats your walk, so it rings the bells you passed on the way.',
+    first: 'Walk right all the way onto the C bell (past G and E), then press R. Wait for your echo to ring C, then step on G, then E.',
+  },
+});
+
+export function getLevelBrief(levelId, context = {}) {
+  const custom = LEVEL_BRIEFS[levelId];
+  const melody = Array.isArray(context.melody)
+    ? context.melody.map((n) => String(n).toUpperCase())
+    : [];
+  const title = context.levelName || context.title || 'this room';
+  if (custom) {
+    return {
+      ...custom,
+      goal: melody.length > 0 && levelId === 'echo-choir'
+        ? `Play the bells in order: ${melody.join(' → ')}. Then walk through the open gate to the tree.`
+        : custom.goal,
+      how: melody.length > 0 && levelId === 'echo-choir'
+        ? `You cannot reach ${melody[0]} first on your own because the other bells sit between you and it. Walk past them to ${melody[0]}, press R to leave an echo, and wait: your echo rings ${melody[0]} first while you step on ${melody.slice(1).join(' and ')}. An echo repeats your walk, so it rings the bells you passed on the way.`
+        : custom.how,
+      first: melody.length > 0 && levelId === 'echo-choir'
+        ? `Walk right all the way onto the ${melody[0]} bell (past ${melody.slice(1).join(' and ')}), then press R. Wait for your echo to ring ${melody[0]}, then step on ${melody.slice(1).join(', then ')}.`
+        : custom.first,
+    };
+  }
+
+  const objective = context.objective || '';
+  const santaIntro = context.santaIntro || '';
+  const challenge = context.challenge || '';
+  const hint = context.hint || '';
+
+  if (melody.length > 0) {
+    return {
+      why: santaIntro || `The Great Everlight is still dark, and ${title} guards the next part of Mistlewick’s light.`,
+      goal: objective || `Ring the bells in order: ${melody.join(' → ')}.`,
+      how: `The bells must ring in order: ${melody.join(' → ')}. You cannot reach them all in order alone, so press R to leave an echo that repeats your walk and rings the early notes while you ring the later ones.`,
+      first: hint || `Walk past the later bells to reach the ${melody[0]} bell, press R, then let your echo ring ${melody[0]} while you step on ${melody.slice(1).join(', then ')}.`,
+    };
+  }
+
+  return {
+    why: santaIntro || `The Great Everlight is still dark, and clearing ${title} brings another piece of Mistlewick’s warmth back.`,
+    goal: objective || 'Open the gate and reach the Christmas tree.',
+    how: challenge
+      ? `${challenge}. Plates open gates only while someone stands on them; press R to leave an echo repeating your walk, and Space waits one turn.`
+      : 'Plates open gates only while someone stands on them. Press R to rewind and leave a glowing echo that repeats your walk. Lanterns stay lit for the whole try, and Space waits one turn.',
+    first: hint || santaIntro || 'Read the glowing lock, then take one step and watch what it needs.',
+  };
+}
+
+export function buildTutorialSteps(levelId, state = {}, briefOverride = null) {
+  const brief = briefOverride || getLevelBrief(levelId, state);
+  const melody = Array.isArray(state.melody)
+    ? state.melody.map((n) => String(n).toUpperCase())
+    : [];
+  const title = state.levelName ? `${state.levelName}: ` : '';
+  const steps = [
+    {
+      element: '[data-role="objective"]',
+      popover: {
+        title: '1. Your Goal',
+        description: `${title}${brief.why} Your goal: ${brief.goal} First step: ${brief.first}`,
+      },
+    },
     {
       element: '[data-tut="move"]',
       popover: {
-        title: '1. Move',
-        description: 'Use the arrow keys or WASD to walk one step at a time.',
+        title: '2. Move',
+        description: 'Use the arrow keys or WASD to walk one square at a time.',
       },
     },
     {
       element: '[data-tut="wait"]',
       popover: {
-        title: '2. Wait',
+        title: '3. Wait',
         description: 'Press Space to stay still for one turn while your echoes move.',
       },
     },
     {
       element: '[data-tut="rewind"]',
       popover: {
-        title: '3. Rewind',
-        description: 'Press R or click Rewind to go back to the start. Your last walk stays behind as a glowing echo.',
-      },
-    },
-    {
-      element: '[data-tut="echoes"]',
-      popover: {
-        title: '4. Echoes and Plates',
-        description: 'Your echoes repeat every step you took. Leave them on plates to hold gates open for you.',
+        title: '4. Rewind to Leave an Echo',
+        description: 'Press R or click Rewind to go back to the start. Your last walk stays behind as a glowing echo that repeats every step you took.',
       },
     },
   ];
+
+  if (melody.length > 0) {
+    steps.push({
+      element: '[data-role="melody-bar"]',
+      popover: {
+        title: `5. Ring the Bells: ${melody.join(' → ')}`,
+        description: `This room needs the bells played in order: ${melody.join(', then ')}. You cannot reach ${melody[0]} first alone, so walk past the others to ${melody[0]}, press R, wait for your echo to ring ${melody[0]}, then ring ${melody.slice(1).join(', then ')} yourself.`,
+      },
+    });
+  } else {
+    steps.push({
+      element: '[data-tut="echoes"]',
+      popover: {
+        title: '5. Echoes Hold the Plates',
+        description: brief.how,
+      },
+    });
+  }
+  return steps;
+}
+
+/**
+ * Offline / backend-unavailable Ask Santa answer. It still uses the live
+ * puzzle state (level, position, echoes, melody, gates, mistakes, previous
+ * questions) and produces meaningfully different Normal / Extra / Beginner
+ * guidance. The UI labels it "Saved hint · not live AI".
+ */
+export function buildSavedAskReply({
+  question = '',
+  mode = 'normal',
+  levelId = 'first-echo',
+  levelIndex = 0,
+  levelName = '',
+  objective = '',
+  hint = '',
+  santaIntro = '',
+  challenge = '',
+  melody = [],
+  melodyProgress = 0,
+  echoCount = 0,
+  minEchoes = 1,
+  playerPosition = null,
+  gates = [],
+  plates = [],
+  switches = [],
+  mistakes = 0,
+  priorQuestions = [],
+} = {}) {
+  const q = String(question || '').toLowerCase();
+  const safeMode = mode === 'extra' || mode === 'beginner' ? mode : 'normal';
+  const notes = Array.isArray(melody) ? melody.map((n) => String(n).toUpperCase()) : [];
+  const progress = Math.max(0, Number(melodyProgress) || 0);
+  const nextNote = notes.length > 0 && progress < notes.length ? notes[progress] : '';
+  const brief = getLevelBrief(levelId, {
+    levelName,
+    objective,
+    hint,
+    santaIntro,
+    challenge,
+    melody: notes,
+  });
+  const pos = playerPosition && Number.isFinite(playerPosition.x) && Number.isFinite(playerPosition.y)
+    ? `(${playerPosition.x}, ${playerPosition.y})`
+    : 'somewhere in the room';
+  const echoes = Math.max(0, Number(echoCount) || 0);
+  const needEchoes = Math.max(1, Number(minEchoes) || 1);
+  const closedGate = (Array.isArray(gates) ? gates : []).find((g) => g && g.open === false) || null;
+  const activePlates = (Array.isArray(plates) ? plates : [])
+    .filter((p) => p && p.active)
+    .map((p) => p.id);
+  const litSwitches = (Array.isArray(switches) ? switches : [])
+    .filter((s) => s && s.latched)
+    .map((s) => s.id);
+  const openGates = (Array.isArray(gates) ? gates : []).filter((g) => g && g.open).length;
+  const totalGates = Array.isArray(gates) ? gates.length : 0;
+
+  const missing = [];
+  if (closedGate) {
+    const reqPlates = Array.isArray(closedGate.requiresPlates) ? closedGate.requiresPlates : [];
+    const reqSwitches = Array.isArray(closedGate.requiresSwitches) ? closedGate.requiresSwitches : [];
+    for (const plateId of reqPlates) {
+      if (!activePlates.includes(plateId)) missing.push(`plate ${plateId} held`);
+    }
+    for (const swId of reqSwitches) {
+      if (!litSwitches.includes(swId)) missing.push(`lantern ${swId} lit`);
+    }
+    if (closedGate.requiresMelody && notes.length > 0 && progress < notes.length) {
+      missing.push(`bells played in order (${notes.join(' → ')})`);
+    }
+  }
+  const missingText = missing.length > 0 ? missing.join(', ') : '';
+
+  const answerAction = () => {
+    if (notes.length > 0) {
+      if (progress === 0 && echoes === 0) {
+        return `Use the Arrow keys or WASD to walk all the way onto the ${notes[0]} bell.`;
+      }
+      if (progress === 0 && echoes > 0) {
+        return `Press Space to wait one turn so your echo can ring ${notes[0]}.`;
+      }
+      if (nextNote) {
+        return `Use the Arrow keys or WASD to walk onto the ${nextNote} bell.`;
+      }
+      return 'Walk through the open gate toward the Christmas tree.';
+    }
+    if (echoes === 0) {
+      return 'Use the Arrow keys or WASD to walk onto the first glowing floor plate.';
+    }
+    return 'Keep moving toward the tree gate using the Arrow keys, and watch the glowing lock.';
+  };
+
+  const stateSummary = `You are at ${pos} with ${echoes} of ${needEchoes} needed echo${needEchoes === 1 ? '' : 'es'}, ${openGates}/${totalGates} gates open, and ${Math.max(0, Number(mistakes) || 0)} mistake${Number(mistakes) === 1 ? '' : 's'} recorded.`;
+  const melodySummary = notes.length > 0
+    ? `The bell order is ${notes.join(' → ')}; ${nextNote ? `${nextNote} is next` : 'all notes are played'}.`
+    : '';
+  const gateSummary = closedGate
+    ? `Gate ${closedGate.id} is still locked${missingText ? ` — missing: ${missingText}` : ''}.`
+    : (totalGates > 0 ? 'All gates are open.' : '');
+
+  const asksPrevious = /what did i ask|what did i say|last question|previous question|remember what/.test(q);
+  if (asksPrevious && priorQuestions.length > 0) {
+    const lastQ = priorQuestions[priorQuestions.length - 1];
+    if (safeMode === 'normal') {
+      return `You asked me: “${lastQ}”. I remember — and right now ${stateSummary}`;
+    }
+    if (safeMode === 'extra') {
+      return `You asked me: “${lastQ}”. I remember our earlier questions. ${stateSummary} ${melodySummary} ${gateSummary} Next steps: ${hint || brief.how}`.trim();
+    }
+    return `I remember! You asked me: “${lastQ}”. Let's take one small step now: ${answerAction()} Tell me when you finish that step!`;
+  }
+
+  const asksStory = /mistlewick|why am i|why are we|why this level|story|who are you|what happened/.test(q);
+  const asksBell = /bell|melody|note|choir|order/.test(q);
+  const asksEcho = /echo|ghost|rewind/.test(q);
+  const asksGate = /gate|open|blocked|stuck|why won/.test(q);
+  const asksMistake = /mistake|wrong|did i do|why did|what now|what should i do|where am i|help/.test(q);
+
+  if (safeMode === 'normal') {
+    if (asksStory) return `Saved hint: ${brief.why} Your goal: ${brief.goal}`;
+    if (asksBell && notes.length > 0) {
+      return nextNote
+        ? `Saved hint: the bells must sing in order, and ${nextNote} comes next.`
+        : 'Saved hint: every bell has sung — walk through the open gate to the tree!';
+    }
+    if (asksEcho) {
+      return echoes === 0
+        ? 'Saved hint: press R after a useful walk to leave an echo. You have 0 echoes so far.'
+        : `Saved hint: you have ${echoes} echo${echoes === 1 ? '' : 'es'} and need ${needEchoes}.`;
+    }
+    if (asksGate) {
+      if (missingText) return `Saved hint: something is still missing — ${missing[0]}!`;
+      return `Saved hint: ${hint || brief.first}`;
+    }
+    if (asksMistake) {
+      return `Saved hint: no worries — ${stateSummary} Try this clue: ${hint || brief.first}`;
+    }
+    const extraClue = nextNote ? ` Next bell: ${nextNote}.` : '';
+    return `Saved hint: ${hint || brief.first}${extraClue}`.trim();
+  }
+
+  if (safeMode === 'extra') {
+    if (asksStory) {
+      return `Saved hint (detailed). Why you are here: ${brief.why} Your goal: ${brief.goal} How this room works: ${brief.how} ${stateSummary} First step: ${brief.first}`;
+    }
+    if (asksBell && notes.length > 0) {
+      if (progress === 0) {
+        return `Saved hint (detailed). ${melodySummary} You cannot reach ${notes[0]} first because the other bells lie in the way: walk past them to ${notes[0]}, press R to leave an echo, let the echo ring ${notes[0]}, then ring ${notes.slice(1).join(', then ')} yourself. ${stateSummary}`;
+      }
+      return `Saved hint (detailed). ${melodySummary} ${stateSummary} Let your echo carry the earlier notes while you ring the next one; press R on a new useful walk if you need another echo.`;
+    }
+    if (asksEcho) {
+      return `Saved hint (detailed). Rewind with R sends you back to the start and leaves a glowing echo that repeats your last walk. Echoes cannot press R or think for you. ${stateSummary} ${gateSummary} First step: ${brief.first}`;
+    }
+    if (asksGate || asksMistake) {
+      return `Saved hint (detailed). ${gateSummary} ${stateSummary} ${melodySummary} Why you are here: ${brief.why} Next steps: ${hint || brief.how}`;
+    }
+    return `Saved hint (detailed). Why you are here: ${brief.why} Goal: ${brief.goal} ${gateSummary} ${stateSummary} ${melodySummary} Next steps: ${hint || brief.how}`.replace(/\s+/g, ' ').trim();
+  }
+
+  // Beginner: teach exactly one action and wait for the player's reply.
+  if (asksStory) {
+    return `Let's take one small step! ${brief.why} First, ${answerAction()} Tell me when you finish that step, and I will give you the next one.`;
+  }
+  return `Let's do one step at a time. ${answerAction()} Tell me when you finish that step, and I will give you the next one.`;
 }
 
 async function copyTextToClipboard(text) {
@@ -251,16 +613,28 @@ export function createGameUI(root, options = {}) {
     throw new Error('createGameUI requires a valid container HTMLElement');
   }
 
-  // Levels are supplied by the game engine; never duplicate level manifests here.
+  // Levels and chapters are supplied by the game engine; never duplicate manifests here.
   const levels = Array.isArray(options.levels) ? options.levels : [];
+  const chapters = Array.isArray(options.chapters) ? options.chapters : [];
   const buildId = options.buildId !== undefined ? normalizeBuildId(options.buildId) : BUILD_ID;
   const protoLabel = formatPrototypeLabel(buildId);
   const showProto = shouldShowPrototypeLabel(buildId, { showOverride: options.showPrototypeLabel });
-  const santa = options.santa || createSantaStoryteller({
-    aiEndpoint: options.santaApiUrl,
-    voiceMuted: options.voiceMuted,
-  });
   const backend = options.backendClient || createBackendClient({ baseUrl: options.apiBaseUrl });
+  let lastVoiceEvent = null;
+  const santa = options.santa || createSantaStoryteller({
+    aiEndpoint: options.santaApiUrl
+      || (typeof backend.getDialogueUrl === 'function' ? backend.getDialogueUrl() : undefined),
+    voiceEndpoint: options.santaVoiceUrl
+      || (typeof backend.getVoiceUrl === 'function' ? backend.getVoiceUrl() : undefined),
+    voiceRequest: typeof backend.synthesizeVoice === 'function'
+      ? (args) => backend.synthesizeVoice(args)
+      : undefined,
+    voiceMuted: options.voiceMuted,
+    onVoiceStatus: (event) => {
+      lastVoiceEvent = event;
+      updateVoiceStatusDom();
+    },
+  });
 
   const autoAnimateFn = options.autoAnimate
     || (typeof globalThis !== 'undefined' ? globalThis.__ECHOES_AUTO_ANIMATE__ : null);
@@ -283,6 +657,7 @@ export function createGameUI(root, options = {}) {
     onReturnToTitle: options.onReturnToTitle || (() => {}),
     onTutorialComplete: options.onTutorialComplete || (() => {}),
     onUiSound: options.onUiSound || (() => {}),
+    onLayoutChange: options.onLayoutChange || (() => {}),
   };
 
   let state = {
@@ -304,7 +679,8 @@ export function createGameUI(root, options = {}) {
   let modalView = null; // null | 'levelSelect' | 'instructions' | 'audio' | 'confirmRestart' | 'playChoice'
   let reducedMotion = loadReducedMotionPref();
   applyReducedMotionPref(reducedMotion);
-  let savedProgress = loadSavedProgress();
+  let savedProgress = loadSavedProgress(levels);
+  let expandedChapterId = null;
   let muted = !!options.muted;
   let musicMuted = Boolean(options.musicMuted ?? getActiveAudio()?.isMusicMuted?.() ?? false);
   let sfxMuted = Boolean(options.sfxMuted ?? getActiveAudio()?.isSfxMuted?.() ?? false);
@@ -316,14 +692,26 @@ export function createGameUI(root, options = {}) {
   let copyResetTimer = null;
   let melodyResetTimer = null;
   let melodyResetNotice = '';
-  let choirIntroDismissed = false;
+  let levelBriefDismissed = false;
+  let lastBriefKey = '';
   let lastEchoCount = -1;
   let lastTurn = -1;
   let lastLevelIndex = -1;
   let lastMelodyProgress = 0;
   let lastModalView = null;
   let santaVisible = false;
+  let santaCollapsed = false;
   let santaText = '';
+  let layoutRafId = 0;
+  let layoutResizeObserver = null;
+  let lastReportedInsets = '';
+  let santaCardMeta = {
+    provider: 'script-fallback',
+    isLiveAi: false,
+    source: 'script',
+    label: 'Saved hint · not live AI',
+  };
+  let santaLineToken = 0;
   let santaHasSpokenTitle = false;
   let isReturningVisitor = loadHasVisited() || Boolean(savedProgress);
   if (!isReturningVisitor) {
@@ -335,15 +723,21 @@ export function createGameUI(root, options = {}) {
   let welcomeHideTimer = null;
   let santaChatOpen = false;
   let santaGuidanceMode = 'normal';
-  let santaChatMessages = []; // { role: 'player' | 'santa', text: string }
+  let santaSuggestedMode = null;
+  let santaChatMessages = []; // { role: 'player' | 'santa', text, mode?, provider?, isLiveAi?, sourceLabel? }
   let santaChatPending = false;
   let santaMicActive = false;
   let activeRecognition = null;
+  let trackedRecentMoves = [];
+  let trackedRecentMistakes = [];
+  let trackedAttempts = 1;
+  let trackedRewinds = 0;
+  let trackedMistakes = 0;
+  let trackedLevelStartMs = Date.now();
+  let lastPlayerPosKey = '';
   let lastSantaLevelIntro = -1;
-  let lastSantaEchoMilestone = 0;
-  let lastSantaGateOpen = false;
-  let lastSantaLantern = false;
-  let lastSantaMelodyStage = 0;
+  let lastProcessedActionSeq = 0;
+  let lastBlockedReactionAt = 0;
 
   // Build persistent shell so AutoAnimate & focus remain stable across updates
   root.classList.add('eoc-ui-root');
@@ -388,31 +782,42 @@ export function createGameUI(root, options = {}) {
     </div>
 
     <div class="eoc-bottom-dock" data-role="bottom-dock">
-      <div class="eoc-choir-intro" data-role="choir-intro" hidden aria-label="Echo Choir introduction">
-        <div class="eoc-choir-intro-lines">
-          <p><strong>Your goal:</strong> Play C, then G, then E to open the gate.</p>
-          <p><strong>Your echo:</strong> A ghost that repeats what you did in your last try.</p>
-          <p><strong>How to win:</strong> Work with your ghost to play the bells in the right order.</p>
+      <aside class="eoc-companion-rail" data-role="companion-rail" hidden aria-label="Santa guide and dialogue">
+        <div class="eoc-level-brief" data-role="level-brief" hidden aria-label="Room briefing" role="note">
+          <div class="eoc-level-brief-head">
+            <span class="eoc-level-brief-kicker">Before you step in</span>
+            <button type="button" class="eoc-btn eoc-btn-primary eoc-btn-sm" data-action="dismiss-level-brief">Got It</button>
+          </div>
+          <div class="eoc-level-brief-lines">
+            <p><strong>Why you are here:</strong> <span data-brief="why"></span></p>
+            <p><strong>Your goal:</strong> <span data-brief="goal"></span></p>
+            <p><strong>How this room works:</strong> <span data-brief="how"></span></p>
+            <p><strong>First step:</strong> <span data-brief="first"></span></p>
+          </div>
         </div>
-        <button type="button" class="eoc-btn eoc-btn-primary eoc-btn-sm" data-action="dismiss-choir-intro">Got It</button>
-      </div>
+
+        <div class="eoc-santa-card" data-role="santa-card" hidden aria-label="Santa storyteller">
+          <div class="eoc-santa-avatar">${ICONS.santa}</div>
+          <div class="eoc-santa-body">
+            <div class="eoc-santa-top">
+              <span class="eoc-santa-name">Santa</span>
+              <div class="eoc-santa-controls">
+                <button type="button" class="eoc-santa-btn eoc-santa-detail-btn" data-action="santa-voice" aria-pressed="true">Voice: On</button>
+                <button type="button" class="eoc-santa-btn eoc-santa-detail-btn" data-action="santa-replay">Replay</button>
+                <button type="button" class="eoc-santa-btn eoc-santa-detail-btn" data-action="santa-skip">Skip</button>
+                <button type="button" class="eoc-santa-btn eoc-santa-collapse-btn" data-action="santa-collapse" aria-expanded="true" aria-label="Minimize Santa dialogue">Hide</button>
+              </div>
+            </div>
+            <div class="eoc-santa-meta">
+              ${renderSourceBadgeMarkup(santaCardMeta, 'santa-card-source')}
+              ${renderVoiceStatusMarkup()}
+            </div>
+            <p class="eoc-santa-text" data-role="santa-text" role="status" aria-live="polite"></p>
+          </div>
+        </div>
+      </aside>
 
       <div class="eoc-glass eoc-melody-bar" data-role="melody-bar" hidden aria-live="polite" aria-label="Melody progress"></div>
-
-      <div class="eoc-santa-card" data-role="santa-card" hidden aria-label="Santa storyteller">
-        <div class="eoc-santa-avatar">${ICONS.santa}</div>
-        <div class="eoc-santa-body">
-          <div class="eoc-santa-top">
-            <span class="eoc-santa-name">Santa</span>
-            <div class="eoc-santa-controls">
-              <button type="button" class="eoc-santa-btn" data-action="santa-voice" aria-pressed="true">Voice: On</button>
-              <button type="button" class="eoc-santa-btn" data-action="santa-replay">Replay</button>
-              <button type="button" class="eoc-santa-btn" data-action="santa-skip">Skip</button>
-            </div>
-          </div>
-          <p class="eoc-santa-text" data-role="santa-text" role="status" aria-live="polite"></p>
-        </div>
-      </div>
 
       <div class="eoc-whisper" data-role="whisper" aria-live="polite"></div>
 
@@ -472,7 +877,8 @@ export function createGameUI(root, options = {}) {
   const elEchoCount = root.querySelector('[data-role="echo-count"]');
   const elEchoGoal = root.querySelector('[data-role="echo-goal"]');
   const elEchoPips = root.querySelector('[data-role="echo-pips"]');
-  const elChoirIntro = root.querySelector('[data-role="choir-intro"]');
+  const elCompanionRail = root.querySelector('[data-role="companion-rail"]');
+  const elLevelBrief = root.querySelector('[data-role="level-brief"]');
   const elMelodyBar = root.querySelector('[data-role="melody-bar"]');
   const elSantaCard = root.querySelector('[data-role="santa-card"]');
   const elSantaText = root.querySelector('[data-role="santa-text"]');
@@ -583,10 +989,131 @@ export function createGameUI(root, options = {}) {
       : 'Take a step first, then press R to rewind';
   }
 
+  function buildSourceMeta(provider, isLiveAiFlag) {
+    const p = String(provider || 'script-fallback');
+    const desc = describeProvider(p);
+    const isLive = typeof isLiveAiFlag === 'boolean' ? isLiveAiFlag : desc.isLiveAi;
+    if (isLive) {
+      return {
+        provider: p,
+        isLiveAi: true,
+        source: 'ai',
+        label: desc.isLiveAi ? desc.label : 'Live AI',
+      };
+    }
+    if (p === 'safety-guard') {
+      return { provider: p, isLiveAi: false, source: 'script', label: 'Saved safety reply' };
+    }
+    return { provider: p, isLiveAi: false, source: 'script', label: 'Saved hint · not live AI' };
+  }
+
+  function renderSourceBadgeMarkup(meta, role) {
+    const safeMeta = meta && meta.label ? meta : buildSourceMeta('script-fallback', false);
+    return `<span class="eoc-source-badge" data-role="${escapeHtml(role)}" data-source="${safeMeta.source === 'ai' ? 'ai' : 'script'}">${escapeHtml(safeMeta.label)}</span>`;
+  }
+
+  function getVoiceDisplay() {
+    const voiceOff = muted || Boolean(santa.isVoiceMuted?.());
+    if (voiceOff) {
+      return { status: 'off', label: 'Voice off — subtitles stay on screen', detail: '' };
+    }
+    const status = typeof santa.getVoiceStatus === 'function' ? santa.getVoiceStatus() : 'text-only';
+    const error = typeof santa.getVoiceError === 'function' ? santa.getVoiceError() : '';
+    const speaking = typeof santa.isSpeaking === 'function' ? Boolean(santa.isSpeaking()) : false;
+    if (status === 'loading') {
+      return { status: 'loading', label: 'Loading Santa’s natural voice…', detail: '' };
+    }
+    if (status === 'recorded') {
+      return {
+        status: 'recorded',
+        label: speaking ? 'Playing recorded Santa voice' : 'Recorded Santa voice ready — tap Replay to hear it',
+        detail: '',
+      };
+    }
+    if (status === 'tts') {
+      return {
+        status: 'tts',
+        label: speaking ? 'Playing natural Santa voice' : 'Natural Santa voice ready — tap Replay to hear it',
+        detail: '',
+      };
+    }
+    if (status === 'browser-fallback') {
+      return {
+        status: 'browser-fallback',
+        label: speaking ? 'Playing device voice fallback' : 'Device voice ready — tap Replay to hear it',
+        detail: '',
+      };
+    }
+    return {
+      status: 'text-only',
+      label: error || 'Subtitles only — tap Replay to hear Santa',
+      detail: error,
+    };
+  }
+
+  function renderVoiceStatusMarkup(role = 'santa-voice-status') {
+    const display = getVoiceDisplay();
+    return `<span class="eoc-voice-status" data-role="${escapeHtml(role)}" data-voice-status="${escapeHtml(display.status)}" role="status" aria-live="polite">${escapeHtml(display.label)}</span>`;
+  }
+
+  function updateVoiceStatusDom() {
+    const display = getVoiceDisplay();
+    root.querySelectorAll('[data-role="santa-voice-status"], [data-role="santa-chat-voice-status"]').forEach((node) => {
+      if (node.textContent !== display.label) node.textContent = display.label;
+      node.setAttribute('data-voice-status', display.status);
+      node.title = display.detail || '';
+    });
+    return display;
+  }
+
+  function updateInlineSantaDom(result) {
+    const inlineBox = elOverlayHost.querySelector('.eoc-santa-inline');
+    if (!inlineBox) return;
+    const textEl = inlineBox.querySelector('[data-role="santa-inline-text"]');
+    if (textEl && result && typeof result.text === 'string') textEl.textContent = result.text;
+    const badge = inlineBox.querySelector('[data-role="santa-inline-source"]');
+    if (badge) {
+      badge.textContent = santaCardMeta.label;
+      badge.setAttribute('data-source', santaCardMeta.source === 'ai' ? 'ai' : 'script');
+    }
+    const voiceBtn = inlineBox.querySelector('[data-action="santa-voice"]');
+    if (voiceBtn) {
+      const voiceOn = !muted && !santa.isVoiceMuted();
+      voiceBtn.textContent = `Voice: ${voiceOn ? 'On' : 'Off'}`;
+      voiceBtn.setAttribute('aria-pressed', voiceOn ? 'true' : 'false');
+    }
+    updateVoiceStatusDom();
+  }
+
+  function buildDialogueContext(extra = {}) {
+    const levelId = state.levelId || levels[state.levelIndex ?? 0]?.id || 'first-echo';
+    return {
+      levelId,
+      levelIndex: state.levelIndex ?? 0,
+      levelName: state.levelName || '',
+      objective: state.objective || '',
+      melody: Array.isArray(state.melody) ? state.melody : [],
+      melodyProgress: Number.isInteger(state.melodyProgress) ? state.melodyProgress : 0,
+      turn: Number(state.turn ?? 0),
+      echoCount: Array.isArray(state.echoes) ? state.echoes.length : 0,
+      guidanceMode: santaGuidanceMode,
+      progress: buildProgressForBackend(),
+      ...extra,
+    };
+  }
+
+  function fillLevelBrief(brief) {
+    if (!elLevelBrief) return;
+    elLevelBrief.querySelectorAll('[data-brief]').forEach((node) => {
+      const key = node.getAttribute('data-brief');
+      node.textContent = brief[key] || '';
+    });
+  }
+
   function renderHud() {
     const showHud = state.screen === 'playing' || state.screen === 'paused';
     elHud.classList.toggle('is-visible', showHud);
-    elBottom.classList.toggle('is-visible', showHud && !modalView);
+    elBottom.classList.toggle('is-visible', showHud && !modalView && !santaChatOpen);
 
     const levelNum = (state.levelIndex ?? 0) + 1;
     const meta = levels[state.levelIndex] || {};
@@ -666,14 +1193,116 @@ export function createGameUI(root, options = {}) {
         elMelodyBar.classList.toggle('is-reset', Boolean(melodyResetNotice));
       }
     }
-    if (elChoirIntro) {
-      const showIntro = showHud && isMelodyLevel && !modalView && !choirIntroDismissed;
-      elChoirIntro.hidden = !showIntro;
+    if (elLevelBrief) {
+      const briefLevelId = state.levelId || meta.id || 'first-echo';
+      const showBrief = showHud
+        && state.screen === 'playing'
+        && !modalView
+        && !santaChatOpen
+        && !levelBriefDismissed;
+      elLevelBrief.hidden = !showBrief;
+      if (showBrief) {
+        const briefKey = `${briefLevelId}:${state.levelIndex ?? 0}`;
+        if (briefKey !== lastBriefKey) {
+          lastBriefKey = briefKey;
+          const brief = getLevelBrief(briefLevelId, {
+            levelName: state.levelName || meta.name || '',
+            objective: state.objective || meta.objective || meta.idea || '',
+            hint: meta.hint || state.hint || '',
+            santaIntro: meta.santaIntro || '',
+            challenge: meta.challenge || '',
+            melody,
+          });
+          fillLevelBrief(brief);
+          elLevelBrief.setAttribute('aria-label', `Room briefing: ${state.levelName || meta.name || 'this room'}`);
+        }
+      }
     }
 
     updateMuteButton();
     updateRewindButton();
     renderSantaCard();
+    scheduleLayoutMeasure();
+  }
+
+  function syncCompanionRailVisibility() {
+    if (!elCompanionRail) return;
+    const hasBrief = Boolean(elLevelBrief && !elLevelBrief.hidden);
+    const hasSanta = Boolean(elSantaCard && !elSantaCard.hidden);
+    elCompanionRail.hidden = !(hasBrief || hasSanta);
+    root.classList.toggle('has-companion-rail', hasBrief || hasSanta);
+  }
+
+  function measureSafeInsetsNow() {
+    layoutRafId = 0;
+    const vw = typeof window !== 'undefined' ? (window.innerWidth || 1280) : 1280;
+    const vh = typeof window !== 'undefined' ? (window.innerHeight || 720) : 720;
+
+    if (state.screen === 'title' || state.screen === 'victory' || state.screen === 'levelComplete') {
+      const zero = { top: 0, right: 0, bottom: 0, left: 0 };
+      const key = '0,0,0,0';
+      if (key !== lastReportedInsets) {
+        lastReportedInsets = key;
+        callbacks.onLayoutChange(zero);
+      }
+      return;
+    }
+
+    const hudRect = elHud?.getBoundingClientRect();
+    const bottomRect = elBottom?.getBoundingClientRect();
+    const top = hudRect && hudRect.height > 0 ? Math.ceil(hudRect.bottom) : 0;
+
+    // Position the desktop side rail strictly between top HUD and bottom dock.
+    const isSideMode = vw >= 1080 && vh >= 560;
+    if (elCompanionRail) {
+      const hudClearance = Math.max(16, top + 12);
+      const dockControlsEl = elBottom?.querySelector('.eoc-controls-bar');
+      const dockControlsRect = dockControlsEl?.getBoundingClientRect();
+      const dockClearance = dockControlsRect && dockControlsRect.height > 0
+        ? Math.max(16, Math.ceil(vh - dockControlsRect.top) + 12)
+        : 92;
+      root.style.setProperty('--eoc-hud-clearance', `${hudClearance}px`);
+      root.style.setProperty('--eoc-dock-clearance', `${dockClearance}px`);
+    }
+
+    let right = 0;
+    let bottom = 0;
+    if (isSideMode) {
+      // In side mode, bottom dock holds only controls/whisper/melody bar (rail is on the right).
+      const controlsRect = elBottom?.querySelector('.eoc-controls-bar')?.getBoundingClientRect();
+      const melodyRect = elMelodyBar && !elMelodyBar.hidden ? elMelodyBar.getBoundingClientRect() : null;
+      const whisperRect = elWhisper && elWhisper.classList.contains('is-visible') ? elWhisper.getBoundingClientRect() : null;
+      let bottomTop = controlsRect && controlsRect.height > 0 ? controlsRect.top : vh;
+      if (melodyRect && melodyRect.height > 0) bottomTop = Math.min(bottomTop, melodyRect.top);
+      if (whisperRect && whisperRect.height > 0) bottomTop = Math.min(bottomTop, whisperRect.top);
+      bottom = Math.max(0, Math.ceil(vh - bottomTop));
+
+      if (elCompanionRail && !elCompanionRail.hidden) {
+        const railRect = elCompanionRail.getBoundingClientRect();
+        if (railRect.width > 0) {
+          right = Math.max(0, Math.ceil(vw - railRect.left));
+        }
+      }
+    } else if (bottomRect && bottomRect.height > 0) {
+      bottom = Math.max(0, Math.ceil(vh - bottomRect.top));
+    }
+
+    const next = { top, right, bottom, left: 0 };
+    const key = `${next.top},${next.right},${next.bottom},${next.left}`;
+    if (key !== lastReportedInsets) {
+      lastReportedInsets = key;
+      callbacks.onLayoutChange(next);
+    }
+  }
+
+  function scheduleLayoutMeasure() {
+    if (typeof window === 'undefined') return;
+    if (layoutRafId) return;
+    if (typeof window.requestAnimationFrame === 'function') {
+      layoutRafId = window.requestAnimationFrame(measureSafeInsetsNow);
+    } else {
+      layoutRafId = window.setTimeout(measureSafeInsetsNow, 16);
+    }
   }
 
   function buildCopyFeedbackMarkup() {
@@ -687,15 +1316,30 @@ export function createGameUI(root, options = {}) {
 
   function renderSantaCard() {
     if (!elSantaCard || !elSantaText) return;
-    const show = santaVisible && Boolean(santaText) && state.screen === 'playing' && !modalView;
+    const show = santaVisible && Boolean(santaText) && state.screen === 'playing' && !modalView && !santaChatOpen;
     elSantaCard.hidden = !show;
+    elSantaCard.classList.toggle('is-collapsed', santaCollapsed);
     elSantaText.textContent = santaText;
+    const collapseBtn = elSantaCard.querySelector('[data-action="santa-collapse"]');
+    if (collapseBtn) {
+      collapseBtn.textContent = santaCollapsed ? 'Show' : 'Hide';
+      collapseBtn.setAttribute('aria-expanded', santaCollapsed ? 'false' : 'true');
+      collapseBtn.setAttribute('aria-label', santaCollapsed ? 'Show Santa dialogue' : 'Minimize Santa dialogue');
+    }
+    const sourceBadge = elSantaCard.querySelector('[data-role="santa-card-source"]');
+    if (sourceBadge) {
+      sourceBadge.textContent = santaCardMeta.label;
+      sourceBadge.setAttribute('data-source', santaCardMeta.source === 'ai' ? 'ai' : 'script');
+    }
     const voiceBtn = elSantaCard.querySelector('[data-action="santa-voice"]');
     if (voiceBtn) {
       const voiceOn = !muted && !santa.isVoiceMuted();
       voiceBtn.textContent = `Voice: ${voiceOn ? 'On' : 'Off'}`;
       voiceBtn.setAttribute('aria-pressed', voiceOn ? 'true' : 'false');
     }
+    syncCompanionRailVisibility();
+    updateVoiceStatusDom();
+    scheduleLayoutMeasure();
   }
 
   function applySantaAvatarPose(pose) {
@@ -715,23 +1359,57 @@ export function createGameUI(root, options = {}) {
     });
   }
 
-  function showSantaLine(context, { autoSpeak = true, pose = 'talking', poseDurationMs = 3600, force = false } = {}) {
-    santa.requestDialogue(context, (result) => {
-      if (result?.skipped) return;
+  function showSantaLine(context, {
+    autoSpeak = true,
+    pose = 'talking',
+    poseDurationMs = 3600,
+    force = false,
+    mood = '',
+  } = {}) {
+    const token = ++santaLineToken;
+    const fullContext = buildDialogueContext(context);
+    const fallbackMood = context.type === 'victory' || context.type === 'campaignVictory'
+      ? 'celebrating'
+      : context.type === 'hint'
+        ? 'thinking'
+        : context.type === 'encouragement'
+          ? 'happy'
+          : 'warm';
+    let spoke = false;
+
+    const applyResult = (result) => {
+      if (!result || result.skipped || token !== santaLineToken) return;
       santaVisible = true;
+      santaCardMeta = buildSourceMeta(result.provider, result.isLiveAi);
       setSantaPose(pose, poseDurationMs);
-      applySantaAvatarPose(pose);
       santaText = result.text;
       renderSantaCard();
       applySantaAvatarPose(getSantaPose());
-      if (state.screen === 'title' || state.screen === 'levelComplete' || state.screen === 'victory') {
-        const inlineEl = elOverlayHost.querySelector('[data-role="santa-inline-text"]');
-        if (inlineEl) inlineEl.textContent = result.text;
+      if (state.screen === 'levelComplete' || state.screen === 'victory') {
+        updateInlineSantaDom(result);
       }
-      if (autoSpeak && !result.isUpdate && !muted && !santa.isVoiceMuted()) {
-        santa.speak(result.text, result.clipKey, { force });
-      }
-    }, { force });
+    };
+
+    const speakOnce = (result) => {
+      if (spoke || !autoSpeak || !result || result.skipped) return;
+      spoke = true;
+      if (muted || santa.isVoiceMuted()) return;
+      santa.speak(result.text, result.clipKey, {
+        force,
+        mood: result.mood || mood || fallbackMood,
+      });
+    };
+
+    Promise.resolve(santa.requestDialogue(fullContext, (result) => {
+      // Show subtitles immediately (saved script first, then the live AI update).
+      // Voice waits for the final result so speech and subtitles never disagree.
+      applyResult(result);
+    }, { force })).then((finalResult) => {
+      if (token !== santaLineToken) return;
+      if (!finalResult || finalResult.skipped) return;
+      applyResult(finalResult);
+      speakOnce(finalResult);
+    });
   }
 
   function buildSantaInlineBox() {
@@ -748,6 +1426,10 @@ export function createGameUI(root, options = {}) {
               <button type="button" class="eoc-santa-btn" data-action="santa-skip">Skip</button>
             </div>
           </div>
+          <div class="eoc-santa-meta">
+            ${renderSourceBadgeMarkup(santaCardMeta, 'santa-inline-source')}
+            ${renderVoiceStatusMarkup()}
+          </div>
           <p class="eoc-santa-text" data-role="santa-inline-text" role="status" aria-live="polite">${escapeHtml(santaText)}</p>
         </div>
       </div>
@@ -755,8 +1437,12 @@ export function createGameUI(root, options = {}) {
   }
 
   function buildAudioToggleRow() {
-    const musicOn = !musicMuted;
-    const sfxOn = !sfxMuted;
+    const active = getActiveAudio();
+    const isMusicMuted = active?.isMusicMuted ? active.isMusicMuted() : musicMuted;
+    const isSfxMuted = active?.isSfxMuted ? active.isSfxMuted() : sfxMuted;
+    const isMasterMuted = active?.isMuted ? active.isMuted() : muted;
+    const musicOn = !isMasterMuted && !isMusicMuted;
+    const sfxOn = !isMasterMuted && !isSfxMuted;
     const voiceOn = !santa.isVoiceMuted();
     return `
       <div class="eoc-audio-row" role="group" aria-label="Audio settings">
@@ -818,16 +1504,23 @@ export function createGameUI(root, options = {}) {
 
   function buildAudioSettingsOverlay() {
     const active = getActiveAudio();
-    const musicOn = !musicMuted;
-    const sfxOn = !sfxMuted;
+    const isMusicMuted = active?.isMusicMuted ? active.isMusicMuted() : musicMuted;
+    const isSfxMuted = active?.isSfxMuted ? active.isSfxMuted() : sfxMuted;
+    const isMasterMuted = active?.isMuted ? active.isMuted() : muted;
+    const musicOn = !isMasterMuted && !isMusicMuted;
+    const sfxOn = !isMasterMuted && !isSfxMuted;
     const voiceOn = !santa.isVoiceMuted();
     const musicPct = Math.round((active?.getMusicVolume?.() ?? 0.65) * 100);
     const sfxPct = Math.round((active?.getSfxVolume?.() ?? 0.85) * 100);
     const voicePct = Math.round((santa.getVoiceVolume?.() ?? 0.92) * 100);
     const browserFallback = santa.isBrowserSpeechAllowed?.() ?? false;
-    const voiceNote = browserFallback
-      ? 'Browser voice fallback is on. Add MP3 clips in public/audio/santa/ for a warm recorded Santa voice.'
-      : 'No recorded Santa MP3 clips found yet. Subtitles always show. Turn on browser fallback below only if you want to hear your device voice.';
+    const hasVoiceService = santa.hasVoiceService?.() ?? false;
+    const voiceNote = hasVoiceService
+      ? 'Santa uses a natural server voice (OpenAI TTS) and falls back to the saved "Ho ho ho!" recording where available. If the voice service fails, subtitles stay on screen and the status below tells you honestly.'
+      : 'Santa’s natural server voice is not connected right now. Subtitles always show; use Test Santa to play the local “Ho ho ho!” recording.';
+    const voiceStatusLine = hasVoiceService
+      ? `Natural voice service connected.${browserFallback ? ' Browser device voice fallback is also on.' : ''}`
+      : `Natural voice service unavailable.${browserFallback ? ' Browser device voice fallback is on.' : ''} Subtitles only for spoken lines.`;
 
     return `
       <div class="eoc-backdrop" data-action="close-modal">
@@ -874,7 +1567,14 @@ export function createGameUI(root, options = {}) {
           </div>
 
           <div class="eoc-voice-note">
-            <p>${escapeHtml(voiceNote)}</p>
+            <div class="eoc-voice-note-copy">
+              <p>${escapeHtml(voiceNote)}</p>
+              <p class="eoc-voice-now">
+                <span class="eoc-voice-now-label">Voice now:</span>
+                ${renderVoiceStatusMarkup()}
+              </p>
+              <p class="eoc-voice-service-line">${escapeHtml(voiceStatusLine)}</p>
+            </div>
             <button type="button" class="eoc-btn eoc-btn-ghost eoc-btn-sm" data-action="toggle-browser-tts" aria-pressed="${browserFallback ? 'true' : 'false'}">
               Browser Voice Fallback: ${browserFallback ? 'On' : 'Off'}
             </button>
@@ -950,11 +1650,11 @@ export function createGameUI(root, options = {}) {
       ? Math.max(1, Math.min(levels.length || 4, (savedProgress.levelIndex ?? 0) + 1))
       : 1;
     const greeting = isReturningVisitor
-      ? 'Welcome back! The village is waiting for you.'
-      : 'Welcome! The village is waiting for you.';
+      ? 'Welcome back! Mistlewick’s Great Everlight is still dark — your echoes can help light it again.'
+      : 'Mistlewick’s Great Everlight went dark tonight. Only your glowing echoes can help me light it again.';
     const bubbleText = isReturningVisitor
-      ? 'Ho ho ho! Welcome back to Mistlewick!'
-      : 'Ho ho ho! Welcome to Mistlewick!';
+      ? 'Ho ho ho! Welcome back! Let’s relight the Great Everlight.'
+      : 'Ho ho ho! The Great Everlight went dark. Let’s relight it together!';
     const musicOn = !muted && !musicMuted;
 
     if (!modalView) {
@@ -995,7 +1695,7 @@ export function createGameUI(root, options = {}) {
           <div class="eoc-dash-emblem" aria-hidden="true">${ICONS.star}</div>
           <p class="eoc-eyebrow">Mistlewick Winter Adventure</p>
           <h1 class="eoc-title eoc-dash-title">Echoes of<br><span>Christmas</span></h1>
-          <p class="eoc-dash-subtitle">A magical journey through Mistlewick</p>
+          <p class="eoc-dash-subtitle">Relight Mistlewick’s Great Everlight with your echoes</p>
 
           <div class="eoc-dash-santa-note" aria-label="Message from Santa">
             <div class="eoc-santa-avatar pose-idle">${ICONS.santa}</div>
@@ -1029,41 +1729,128 @@ export function createGameUI(root, options = {}) {
     `;
   }
 
+  function getProgressSets() {
+    const completed = new Set([
+      ...(Array.isArray(savedProgress?.completedLevels) ? savedProgress.completedLevels : []),
+      ...(Array.isArray(state.stats?.completedLevels) ? state.stats.completedLevels : []),
+    ]);
+    const extraUnlocked = Array.isArray(savedProgress?.unlockedLevelIds)
+      ? savedProgress.unlockedLevelIds
+      : [];
+    const unlocked = new Set(computeUnlockedLevelIds(levels, [...completed], extraUnlocked));
+    const bestTurns = {
+      ...(savedProgress?.bestTurns || {}),
+      ...(state.stats?.bestTurns || {}),
+    };
+    return { completed, unlocked, bestTurns };
+  }
+
+  function renderLevelCardHtml(lvl, idx, { completed, unlocked, bestTurns }) {
+    const levelNum = idx + 1;
+    const done = completed.has(lvl.id) || completed.has(idx);
+    const isUnlocked = unlocked.has(lvl.id);
+    const active = idx === state.levelIndex && state.screen !== 'title';
+    const showSub = !isDuplicateLevelLabel(lvl.subtitle, levelNum);
+    const desc = lvl.challenge || lvl.idea || lvl.objective || '';
+    const cardEchoes = lvl.id === 'echo-choir' ? 1 : (lvl.minEchoes ?? 1);
+    const parTurns = Number.isFinite(lvl.parTurns) ? lvl.parTurns : null;
+    const best = Number.isFinite(bestTurns[lvl.id]) ? bestTurns[lvl.id] : null;
+    const difficulty = lvl.difficulty || '';
+    const diffSlug = difficulty.toLowerCase().replace(/[^a-z]+/g, '-');
+    const reqIdx = lvl.unlockAfter ? levels.findIndex((item) => item.id === lvl.unlockAfter) : idx - 1;
+    const lockHint = reqIdx >= 0 ? `Finish Level ${reqIdx + 1}` : 'Locked';
+    const turnMeta = best !== null && parTurns !== null
+      ? `Best ${best} · Par ${parTurns}`
+      : (parTurns !== null ? `Par ${parTurns}` : (best !== null ? `Best ${best}` : ''));
+
+    return `
+      <button
+        type="button"
+        class="eoc-level-card ${done ? 'is-complete' : ''} ${active ? 'is-current' : ''} ${!isUnlocked ? 'is-locked' : ''}"
+        data-select-level="${idx}"
+        ${isUnlocked ? '' : 'disabled aria-disabled="true"'}
+      >
+        <div class="eoc-level-card-top">
+          <span class="eoc-level-num">Level ${levelNum}</span>
+          ${difficulty ? `<span class="eoc-difficulty-badge is-${escapeHtml(diffSlug)}">${escapeHtml(difficulty)}</span>` : ''}
+          <span class="eoc-level-tier-icon">${isUnlocked ? ICONS.treeMini(done ? 3 : (lvl.treeTier ?? 1)) : '<span aria-hidden="true">🔒</span>'}</span>
+        </div>
+        <h3>${escapeHtml(lvl.name || `Level ${levelNum}`)}</h3>
+        ${showSub ? `<p class="eoc-level-sub">${escapeHtml(lvl.subtitle)}</p>` : ''}
+        ${desc ? `<p class="eoc-level-idea">${escapeHtml(desc)}</p>` : ''}
+        <div class="eoc-level-meta">
+          <span>${cardEchoes} ${cardEchoes === 1 ? 'Echo' : 'Echoes'}${turnMeta ? ` · ${escapeHtml(turnMeta)}` : ''}</span>
+          <span>${done ? '★ Done' : (isUnlocked ? 'Play →' : escapeHtml(lockHint))}</span>
+        </div>
+      </button>
+    `;
+  }
+
   function buildLevelSelectOverlay() {
-    const completed = new Set(state.stats?.completedLevels || []);
+    const sets = getProgressSets();
     const countLabel = `${levels.length} ${levels.length === 1 ? 'Level' : 'Levels'}`;
+    const doneCount = levels.filter((lvl, idx) => sets.completed.has(lvl.id) || sets.completed.has(idx)).length;
+    const progressLabel = chapters.length > 0
+      ? `${chapters.length} Chapters · ${doneCount}/${levels.length} Done`
+      : countLabel;
 
-    const cards = levels.map((lvl, idx) => {
-      const levelNum = idx + 1;
-      const done = completed.has(lvl.id) || completed.has(idx);
-      const active = idx === state.levelIndex && state.screen !== 'title';
-      const showSub = !isDuplicateLevelLabel(lvl.subtitle, levelNum);
-      const desc = lvl.idea || lvl.objective || '';
-      const cardEchoes = lvl.id === 'echo-choir' ? 1 : (lvl.minEchoes ?? levelNum);
+    let bodyHtml = '';
+    if (chapters.length > 0) {
+      const currentLevel = levels[state.levelIndex] || levels[savedProgress?.levelIndex ?? 0] || levels[0];
+      const defaultChapterId = currentLevel?.chapterId || chapters[0]?.id || '';
+      const activeChapterId = expandedChapterId === '__none__'
+        ? ''
+        : (expandedChapterId || defaultChapterId);
 
-      return `
-        <button type="button" class="eoc-level-card ${done ? 'is-complete' : ''} ${active ? 'is-current' : ''}" data-select-level="${idx}">
-          <div class="eoc-level-card-top">
-            <span class="eoc-level-num">Level ${levelNum}</span>
-            <span class="eoc-level-tier-icon">${ICONS.treeMini(lvl.treeTier ?? levelNum)}</span>
-          </div>
-          <h3>${escapeHtml(lvl.name || `Level ${levelNum}`)}</h3>
-          ${showSub ? `<p class="eoc-level-sub">${escapeHtml(lvl.subtitle)}</p>` : ''}
-          ${desc ? `<p class="eoc-level-idea">${escapeHtml(desc)}</p>` : ''}
-          <div class="eoc-level-meta">
-            <span>${cardEchoes} ${cardEchoes === 1 ? 'Echo' : 'Echoes'}</span>
-            <span>${done ? '★ Done' : 'Play →'}</span>
-          </div>
-        </button>
-      `;
-    }).join('');
+      const chapterSections = chapters.map((chapter, chIdx) => {
+        const chLevels = (chapter.levelIds || [])
+          .map((id) => {
+            const idx = levels.findIndex((l) => l.id === id);
+            return idx >= 0 ? { lvl: levels[idx], idx } : null;
+          })
+          .filter(Boolean);
+        const chDone = chLevels.filter(({ lvl, idx }) => sets.completed.has(lvl.id) || sets.completed.has(idx)).length;
+        const chUnlocked = chLevels.some(({ lvl }) => sets.unlocked.has(lvl.id));
+        const isExpanded = activeChapterId === chapter.id;
+        const diffSlug = String(chapter.difficulty || '').toLowerCase().replace(/[^a-z]+/g, '-');
+        const cardsHtml = isExpanded
+          ? `<div class="eoc-level-grid">${chLevels.map(({ lvl, idx }) => renderLevelCardHtml(lvl, idx, sets)).join('')}</div>`
+          : '';
+
+        return `
+          <section class="eoc-chapter-section ${isExpanded ? 'is-expanded' : ''} ${chDone === chLevels.length && chLevels.length > 0 ? 'is-complete' : ''} ${!chUnlocked ? 'is-locked' : ''}">
+            <button
+              type="button"
+              class="eoc-chapter-header"
+              data-toggle-chapter="${escapeHtml(chapter.id)}"
+              aria-expanded="${isExpanded ? 'true' : 'false'}"
+            >
+              <div class="eoc-chapter-heading">
+                <span class="eoc-chapter-kicker">Chapter ${chapter.number ?? chIdx + 1}</span>
+                <span class="eoc-chapter-title">${escapeHtml(chapter.title)}</span>
+              </div>
+              <div class="eoc-chapter-meta">
+                ${chapter.difficulty ? `<span class="eoc-difficulty-badge is-${escapeHtml(diffSlug)}">${escapeHtml(chapter.difficulty)}</span>` : ''}
+                <span class="eoc-chapter-progress">${chDone}/${chLevels.length}</span>
+                <span class="eoc-chapter-chevron" aria-hidden="true">${isExpanded ? '▾' : '▸'}</span>
+              </div>
+            </button>
+            ${cardsHtml}
+          </section>
+        `;
+      }).join('');
+
+      bodyHtml = `<div class="eoc-chapters">${chapterSections}</div>`;
+    } else {
+      bodyHtml = `<div class="eoc-level-grid">${levels.map((lvl, idx) => renderLevelCardHtml(lvl, idx, sets)).join('')}</div>`;
+    }
 
     return `
       <div class="eoc-backdrop" data-action="close-modal">
-        <div class="eoc-dialog eoc-dialog-wide" role="dialog" aria-modal="true" aria-labelledby="eoc-levels-heading">
+        <div class="eoc-dialog eoc-dialog-wide eoc-level-select-dialog" role="dialog" aria-modal="true" aria-labelledby="eoc-levels-heading">
           <div class="eoc-dialog-header">
             <div>
-              <p class="eoc-kicker">${escapeHtml(countLabel)}</p>
+              <p class="eoc-kicker">${escapeHtml(progressLabel)}</p>
               <h2 id="eoc-levels-heading">Select a Level</h2>
             </div>
             <div class="eoc-header-right">
@@ -1071,7 +1858,7 @@ export function createGameUI(root, options = {}) {
               <button type="button" class="eoc-icon-btn" data-action="close-modal" aria-label="Close level select">✕</button>
             </div>
           </div>
-          <div class="eoc-level-grid">${cards}</div>
+          <div class="eoc-level-select-scroll">${bodyHtml}</div>
         </div>
       </div>
     `;
@@ -1162,23 +1949,34 @@ export function createGameUI(root, options = {}) {
   function buildLevelCompleteOverlay() {
     const meta = levels[state.levelIndex] || {};
     const hasNext = state.levelIndex + 1 < levels.length;
+    const nextMeta = hasNext ? (levels[state.levelIndex + 1] || null) : null;
+    const isChapterEnd = Boolean(meta.chapterId) && (!nextMeta || nextMeta.chapterId !== meta.chapterId);
+    const chapter = isChapterEnd ? chapters.find((ch) => ch.id === meta.chapterId) : null;
     const isChoir = (Array.isArray(state.melody) && state.melody.length > 0) || state.levelId === 'echo-choir';
     const echoes = Array.isArray(state.echoes) ? state.echoes.length : 0;
     const tier = state.treeTier ?? meta.treeTier ?? state.levelIndex + 1;
-    const summaryText = isChoir
-      ? 'The bells rang together and lit the tree.'
-      : (hasNext ? 'The tree lights up a little more.' : 'You finished the last level.');
+    const parTurns = state.parTurns ?? meta.parTurns ?? null;
+    const summaryText = isChapterEnd && chapter?.completionMessage
+      ? chapter.completionMessage
+      : (isChoir
+        ? 'The bells rang together and lit the tree.'
+        : (hasNext ? 'The tree lights up a little more.' : 'You finished the last level.'));
+    const rewardHtml = isChapterEnd && (chapter?.reward || meta.chapterReward)
+      ? `<div class="eoc-chapter-reward" role="status"><strong>Chapter ${chapter?.number ?? meta.chapterNumber ?? ''} Complete!</strong><span>${escapeHtml(chapter?.reward || meta.chapterReward)}</span></div>`
+      : '';
     return `
       <div class="eoc-backdrop eoc-backdrop-celebrate">
         <div class="eoc-dialog eoc-dialog-celebrate" role="dialog" aria-modal="true" aria-labelledby="eoc-complete-heading">
           <div class="eoc-celebrate-tree">${ICONS.treeMini(tier)}</div>
-          <p class="eoc-kicker">${isChoir ? 'Melody Complete' : 'Level Complete'}</p>
+          <p class="eoc-kicker">${isChapterEnd ? `Chapter ${chapter?.number ?? meta.chapterNumber ?? ''} Complete` : (isChoir ? 'Melody Complete' : 'Level Complete')}</p>
           <h2 id="eoc-complete-heading">${escapeHtml(state.levelName || meta.name || `Level ${(state.levelIndex ?? 0) + 1}`)}</h2>
-          <p class="eoc-dialog-copy">${summaryText}</p>
+          <p class="eoc-dialog-copy">${escapeHtml(summaryText)}</p>
+          ${rewardHtml}
           ${buildSantaInlineBox()}
 
           <div class="eoc-stat-row">
             <div class="eoc-stat-box"><span>Turns</span><strong>${state.turn ?? 0}</strong></div>
+            ${parTurns !== null ? `<div class="eoc-stat-box"><span>Par</span><strong>${parTurns}</strong></div>` : ''}
             <div class="eoc-stat-box"><span>Echoes</span><strong>${echoes}</strong></div>
           </div>
 
@@ -1234,56 +2032,125 @@ export function createGameUI(root, options = {}) {
     `;
   }
 
+  function isEditableTarget(el) {
+    if (!el || typeof el.closest !== 'function') return false;
+    if (el.closest('input, textarea, select')) return true;
+    return Boolean(
+      el.closest('[contenteditable=""], [contenteditable="true"], [contenteditable="plaintext-only"]'),
+    );
+  }
+
+  function focusSantaChatInput() {
+    const input = elOverlayHost.querySelector('[data-role="santa-chat-input"]');
+    if (input && !input.disabled && typeof input.focus === 'function') {
+      input.focus();
+    }
+    const log = elOverlayHost.querySelector('[data-role="santa-chat-log"]');
+    if (log) {
+      log.scrollTop = log.scrollHeight;
+    }
+  }
+
+  const GUIDANCE_META = {
+    normal: { label: 'Normal', desc: 'A small clue.' },
+    extra: { label: 'Extra', desc: 'More detailed steps.' },
+    beginner: { label: 'Beginner', desc: 'Learn one step at a time.' },
+  };
+
   function buildSantaChatOverlay() {
     const hasSpeechInput = typeof window !== 'undefined'
       && Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
+    const activeMeta = GUIDANCE_META[santaGuidanceMode] || GUIDANCE_META.normal;
     const msgsHtml = santaChatMessages.length === 0
-      ? '<p class="eoc-chat-empty">Ask Santa anything about this puzzle — like “Why won’t the gate open?” or “What bell comes next?”</p>'
-      : santaChatMessages.map((m) => `
-          <div class="eoc-chat-msg is-${escapeHtml(m.role)}">
-            <strong>${m.role === 'player' ? 'You' : 'Santa'}</strong>
-            <p>${escapeHtml(m.text)}</p>
-          </div>
-        `).join('');
+      ? '<p class="eoc-chat-empty">Ask Santa anything about this puzzle — like “Why won’t the gate open?” or “What bell comes next?” Santa knows your current room, position, echoes, bells, gates, and earlier questions.</p>'
+      : santaChatMessages.map((m) => {
+          if (m.role === 'player') {
+            return `
+              <div class="eoc-chat-msg is-player">
+                <div class="eoc-chat-msg-head"><strong>You</strong></div>
+                <p>${escapeHtml(m.text)}</p>
+              </div>
+            `;
+          }
+          const meta = m.sourceMeta || buildSourceMeta(m.provider, m.isLiveAi);
+          return `
+            <div class="eoc-chat-msg is-santa">
+              <div class="eoc-chat-msg-head">
+                <strong>Santa${m.mode ? ` · ${escapeHtml(GUIDANCE_META[m.mode]?.label || m.mode)}` : ''}</strong>
+                ${renderSourceBadgeMarkup(meta, 'santa-chat-source')}
+              </div>
+              <p>${escapeHtml(m.text)}</p>
+            </div>
+          `;
+        }).join('');
+    const pendingHtml = santaChatPending
+      ? `<div class="eoc-chat-msg is-santa is-loading" role="status"><div class="eoc-chat-msg-head"><strong>Santa · ${escapeHtml(activeMeta.label)}</strong><span class="eoc-source-badge" data-source="script">Checking your puzzle…</span></div><p>Thinking...</p></div>`
+      : '';
+    const suggestionHtml = santaSuggestedMode && santaSuggestedMode !== santaGuidanceMode
+      ? `
+        <div class="eoc-mode-suggest" role="note">
+          <span>Want a little more help?</span>
+          <button type="button" class="eoc-santa-btn is-active" data-guidance-mode="${escapeHtml(santaSuggestedMode)}">
+            Switch to ${escapeHtml(GUIDANCE_META[santaSuggestedMode]?.label || santaSuggestedMode)}
+          </button>
+        </div>
+      `
+      : '';
 
     return `
       <div class="eoc-backdrop" data-action="close-santa-chat">
         <div class="eoc-dialog eoc-dialog-wide eoc-santa-chat-dialog" role="dialog" aria-modal="true" aria-labelledby="eoc-chat-heading">
           <div class="eoc-dialog-header">
             <div>
-              <p class="eoc-kicker">AI Companion</p>
+              <p class="eoc-kicker">Santa Companion · Mode: ${escapeHtml(activeMeta.label)}</p>
               <h2 id="eoc-chat-heading">Ask Santa</h2>
             </div>
             <button type="button" class="eoc-icon-btn" data-action="close-santa-chat" aria-label="Close Ask Santa">✕</button>
           </div>
 
-          <div class="eoc-guidance-row" role="group" aria-label="Hint guidance level">
-            <span class="eoc-stat-label">Hints:</span>
-            ${['normal', 'extra', 'beginner'].map((mode) => `
-              <button type="button" class="eoc-santa-btn ${santaGuidanceMode === mode ? 'is-active' : ''}" data-guidance-mode="${mode}" aria-pressed="${santaGuidanceMode === mode ? 'true' : 'false'}">
-                ${mode === 'normal' ? 'Normal' : (mode === 'extra' ? 'Extra' : 'Beginner')}
-              </button>
-            `).join('')}
+          <div class="eoc-guidance-grid" role="group" aria-label="Hint guidance level">
+            ${['normal', 'extra', 'beginner'].map((mode) => {
+              const info = GUIDANCE_META[mode];
+              const isSelected = santaGuidanceMode === mode;
+              return `
+                <button type="button" class="eoc-mode-card ${isSelected ? 'is-active' : ''}" data-guidance-mode="${mode}" aria-pressed="${isSelected ? 'true' : 'false'}">
+                  <span class="eoc-mode-title">${escapeHtml(info.label)}</span>
+                  <span class="eoc-mode-desc">${escapeHtml(info.desc)}</span>
+                </button>
+              `;
+            }).join('')}
           </div>
 
-          <div class="eoc-chat-log" data-role="santa-chat-log" aria-live="polite">${msgsHtml}</div>
+          <div class="eoc-chat-voice-bar" aria-label="Santa voice controls">
+            ${renderVoiceStatusMarkup('santa-chat-voice-status')}
+            <div class="eoc-chat-voice-actions">
+              <button type="button" class="eoc-santa-btn" data-action="santa-replay">Replay voice</button>
+              <button type="button" class="eoc-santa-btn" data-action="santa-skip">Skip voice</button>
+              <button type="button" class="eoc-santa-btn" data-action="santa-voice" data-voice-label="santa" aria-pressed="${!santa.isVoiceMuted() ? 'true' : 'false'}">Santa Voice: ${!santa.isVoiceMuted() ? 'On' : 'Off'}</button>
+            </div>
+          </div>
+
+          ${suggestionHtml}
+
+          <div class="eoc-chat-log" data-role="santa-chat-log" aria-live="polite">${msgsHtml}${pendingHtml}</div>
 
           <form class="eoc-chat-form" data-role="santa-chat-form">
-            <input
-              type="text"
+            <textarea
               name="question"
+              data-role="santa-chat-input"
+              rows="1"
               maxlength="320"
               placeholder="${santaChatPending ? 'Santa is thinking...' : 'Ask Santa a question...'}"
               aria-label="Question for Santa"
               ${santaChatPending ? 'disabled' : ''}
-            />
+            ></textarea>
             ${hasSpeechInput ? `
               <button type="button" class="eoc-btn eoc-btn-ghost eoc-btn-sm ${santaMicActive ? 'is-on' : ''}" data-action="santa-mic" aria-pressed="${santaMicActive ? 'true' : 'false'}" title="Ask with your microphone">
                 ${santaMicActive ? 'Stop Mic' : 'Mic'}
               </button>
             ` : ''}
             <button type="submit" class="eoc-btn eoc-btn-primary eoc-btn-sm" ${santaChatPending ? 'disabled' : ''}>
-              ${santaChatPending ? '...' : 'Ask'}
+              ${santaChatPending ? 'Thinking...' : 'Ask'}
             </button>
           </form>
         </div>
@@ -1298,52 +2165,115 @@ export function createGameUI(root, options = {}) {
     for (const sw of state.switches || []) switchesLatched[sw.id] = Boolean(sw.latched);
     const gatesOpen = {};
     for (const g of state.gates || []) gatesOpen[g.id] = Boolean(g.open);
+    const timeSpentSeconds = Math.max(0, Math.floor((Date.now() - trackedLevelStartMs) / 1000));
     return {
       turn: Number(state.turn ?? 0),
       echo_count: Array.isArray(state.echoes) ? state.echoes.length : 0,
       melody_progress: Number(state.melodyProgress ?? 0),
+      attempts: trackedAttempts,
+      rewinds: trackedRewinds,
+      mistakes: trackedMistakes,
+      time_spent_seconds: timeSpentSeconds,
       gates_open: gatesOpen,
       plates_active: platesActive,
       switches_latched: switchesLatched,
       player_position: state.player ? { x: state.player.x, y: state.player.y } : null,
+      recent_moves: trackedRecentMoves.slice(-10),
+      recent_mistakes: trackedRecentMistakes.slice(-5),
     };
   }
 
   async function submitSantaQuestion(rawQuestion) {
     const question = String(rawQuestion || '').trim();
     if (!question || santaChatPending) return;
+    const activeMode = santaGuidanceMode;
+    const priorQuestions = santaChatMessages
+      .filter((m) => m.role === 'player')
+      .map((m) => m.text)
+      .slice(-6);
     santaChatMessages.push({ role: 'player', text: question });
     santaChatPending = true;
     renderOverlay();
 
     const levelId = state.levelId || levels[state.levelIndex ?? 0]?.id || 'first-echo';
+    const levelMeta = levels[state.levelIndex ?? 0] || {};
     const progress = buildProgressForBackend();
     const res = await backend.askSanta({
       levelId,
       question,
-      guidanceMode: santaGuidanceMode,
+      guidanceMode: activeMode,
       progress,
     });
 
     let replyText = '';
+    let sourceMeta = null;
+    let mood = 'warm';
     if (res.ok && res.data?.text) {
       replyText = res.data.text;
+      sourceMeta = buildSourceMeta(
+        res.data.provider,
+        typeof res.data.is_live_ai === 'boolean' ? res.data.is_live_ai : undefined,
+      );
+      mood = res.data.mood || 'warm';
+      santaSuggestedMode = res.data.suggested_mode && res.data.suggested_mode !== activeMode
+        ? res.data.suggested_mode
+        : null;
     } else {
-      const localHint = santa.getFallbackDialogue({
+      replyText = buildSavedAskReply({
+        question,
+        mode: activeMode,
         levelId,
         levelIndex: state.levelIndex ?? 0,
-        type: /gate|open|bell|melody/i.test(question) ? 'hint' : 'intro',
+        levelName: state.levelName || levelMeta.name || '',
+        objective: state.objective || levelMeta.objective || levelMeta.idea || '',
+        hint: levelMeta.hint || state.hint || '',
+        santaIntro: levelMeta.santaIntro || '',
+        challenge: levelMeta.challenge || '',
+        melody: Array.isArray(state.melody) ? state.melody : [],
+        melodyProgress: Number(state.melodyProgress ?? 0),
+        echoCount: Array.isArray(state.echoes) ? state.echoes.length : 0,
+        minEchoes: state.minEchoes ?? levelMeta.minEchoes ?? 1,
+        playerPosition: state.player || null,
+        gates: state.gates || [],
+        plates: state.plates || [],
+        switches: state.switches || [],
+        mistakes: trackedMistakes,
+        priorQuestions,
       });
-      replyText = localHint;
+      sourceMeta = buildSourceMeta('script-fallback', false);
+      santaSuggestedMode = null;
+      mood = activeMode === 'beginner' ? 'warm' : 'encouraging';
     }
 
-    santaChatMessages.push({ role: 'santa', text: replyText });
+    const replyIndex = santaChatMessages.filter((m) => m.role === 'santa').length + 1;
+    santaChatMessages.push({
+      role: 'santa',
+      text: replyText,
+      mode: activeMode,
+      provider: sourceMeta.provider,
+      isLiveAi: sourceMeta.isLiveAi,
+      sourceMeta,
+      mood,
+    });
     santaChatPending = false;
+    // Cancel any pending scene line so it cannot overwrite this answer.
+    santaLineToken += 1;
+    santaCardMeta = sourceMeta;
     santaText = replyText;
     santaVisible = true;
-    setSantaPose('talking', 3200);
+    const pose = mood === 'celebrating' ? 'happy' : 'talking';
+    setSantaPose(pose, 3200);
+    applySantaAvatarPose(getSantaPose());
+    renderHud();
     renderOverlay();
-    renderSantaCard();
+    if (santaChatOpen) {
+      focusSantaChatInput();
+    }
+    if (!muted && !santa.isVoiceMuted()) {
+      santa.speak(replyText, `ask:${levelId}:${activeMode}:${replyIndex}`, { force: true, mood });
+    } else {
+      updateVoiceStatusDom();
+    }
   }
 
   function stopMicRecognition() {
@@ -1425,180 +2355,309 @@ export function createGameUI(root, options = {}) {
     if (!nextState || typeof nextState !== 'object') return;
     const prevScreen = state.screen;
     const prevLevel = state.levelIndex;
-    const prevMelody = Array.isArray(state.melody) ? state.melody : [];
-    const prevProg = Number.isInteger(state.melodyProgress) ? state.melodyProgress : 0;
-    const prevTurn = Number(state.turn ?? 0);
+    const prevLevelId = state.levelId || levels[prevLevel ?? 0]?.id || '';
+    const prevState = state;
+    const prevMelody = Array.isArray(prevState.melody) ? prevState.melody : [];
+    const prevProg = Number.isInteger(prevState.melodyProgress) ? prevState.melodyProgress : 0;
+    const prevTurn = Number(prevState.turn ?? 0);
+    const prevPosKeySaved = prevState.player ? `${prevState.player.x},${prevState.player.y}` : '';
+    const prevEchoCount = Array.isArray(prevState.echoes) ? prevState.echoes.length : 0;
+    const prevSwitchesLitIds = new Set(
+      (Array.isArray(prevState.switches) ? prevState.switches : [])
+        .filter((sw) => sw && sw.latched)
+        .map((sw) => sw.id),
+    );
+    const prevGates = Array.isArray(prevState.gates) ? prevState.gates : [];
+    const prevAllGatesOpen = prevGates.length > 0 && prevGates.every((g) => g && g.open);
 
     state = { ...state, ...nextState };
 
+    const nextLevelId = state.levelId || levels[state.levelIndex ?? 0]?.id || 'first-echo';
+    const levelChanged = prevLevel !== state.levelIndex
+      || (Boolean(prevLevelId) && prevLevelId !== nextLevelId);
     const nextMelody = Array.isArray(state.melody) ? state.melody : [];
     const nextProg = Number.isInteger(state.melodyProgress) ? state.melodyProgress : 0;
     const nextTurn = Number(state.turn ?? 0);
+    const curEchoCount = Array.isArray(state.echoes) ? state.echoes.length : 0;
+    const gates = Array.isArray(state.gates) ? state.gates : [];
+    const switches = Array.isArray(state.switches) ? state.switches : [];
+    const curSwitchesLitIds = new Set(
+      switches.filter((sw) => sw && sw.latched).map((sw) => sw.id),
+    );
+    const allGatesOpen = gates.length > 0 && gates.every((g) => g && g.open);
+    const curPosKey = state.player ? `${state.player.x},${state.player.y}` : '';
 
-    // Reset melody intro card & reset notice when entering a new level
-    if (prevLevel !== state.levelIndex) {
-      choirIntroDismissed = false;
+    const action = state.lastAction && typeof state.lastAction === 'object' ? state.lastAction : null;
+    const isNewAction = Boolean(action && Number.isFinite(action.seq) && action.seq > lastProcessedActionSeq);
+    if (isNewAction) lastProcessedActionSeq = action.seq;
+
+    const startsLevel = levelChanged || (isNewAction && action.type === 'levelStart');
+    if (startsLevel) {
+      levelBriefDismissed = false;
+      lastBriefKey = '';
       melodyResetNotice = '';
-      lastSantaEchoMilestone = 0;
-      lastSantaGateOpen = false;
-      lastSantaLantern = false;
-      lastSantaMelodyStage = 0;
+      trackedRecentMoves = [];
+      trackedRecentMistakes = [];
+      trackedAttempts = 1;
+      trackedRewinds = 0;
+      trackedMistakes = 0;
+      trackedLevelStartMs = Date.now();
+      lastPlayerPosKey = curPosKey;
+      santaSuggestedMode = null;
+      lastBlockedReactionAt = 0;
+      santaLineToken += 1;
+      santaVisible = false;
+      santaText = '';
       if (melodyResetTimer) {
         window.clearTimeout(melodyResetTimer);
         melodyResetTimer = null;
       }
-    } else if (nextMelody.length > 0 && prevMelody.length > 0) {
-      // Distinguish a wrong-note reset (turn moved forward) from rewind (turn reset to 0)
-      if (nextProg < prevProg && prevProg > 0 && nextTurn > prevTurn) {
-        melodyResetNotice = nextProg === 1
-          ? `Restarted on ${nextMelody[0]}.`
-          : `Tune reset — play ${nextMelody[0]} first.`;
-        if (melodyResetTimer) window.clearTimeout(melodyResetTimer);
-        melodyResetTimer = window.setTimeout(() => {
-          melodyResetNotice = '';
-          renderHud();
-        }, 2600);
-        if (state.screen === 'playing') {
-          showSantaLine({
-            levelId: state.levelId,
-            levelIndex: state.levelIndex,
-            levelName: state.levelName,
-            objective: state.objective,
-            melody: nextMelody,
-            melodyProgress: nextProg,
-            turn: nextTurn,
-            echoCount: Array.isArray(state.echoes) ? state.echoes.length : 0,
-            type: 'encouragement',
-            progressTag: 'progressMelodyReset',
-          });
-        }
-      } else if (nextProg > prevProg || nextTurn === 0) {
-        melodyResetNotice = '';
+      if (isNewAction && action.type === 'levelStart') {
+        lastSantaLevelIntro = -1;
       }
-    }
-    lastMelodyProgress = nextProg;
-
-    // Smart non-spammy Santa story triggers (never on every movement!)
-    const curEchoCount = Array.isArray(state.echoes) ? state.echoes.length : 0;
-    const anyGateOpen = Array.isArray(state.gates) && state.gates.some((g) => g.open);
-    const anyLanternLit = Array.isArray(state.switches) && state.switches.some((sw) => sw.latched);
-
-    if (state.screen === 'title' && !santaHasSpokenTitle) {
-      santaHasSpokenTitle = true;
-      // Keep the landing page welcome bubble independent from story dialogue.
-      // Santa's actual story intro begins cleanly when entering Level 1.
+    } else if (isNewAction && (action.type === 'rewind' || action.type === 'restart')) {
+      melodyResetNotice = '';
+      santaLineToken += 1;
       santaVisible = false;
-    } else if (state.screen === 'playing' && (prevScreen !== 'playing' || prevLevel !== state.levelIndex || lastSantaLevelIntro !== state.levelIndex)) {
-      hideWelcomeBubbleImmediately();
-      if (lastSantaLevelIntro !== state.levelIndex) {
-        lastSantaLevelIntro = state.levelIndex;
-        showSantaLine({
-          levelId: state.levelId,
-          levelIndex: state.levelIndex,
-          levelName: state.levelName,
-          objective: state.objective,
-          melody: nextMelody,
-          melodyProgress: nextProg,
-          turn: nextTurn,
-          echoCount: curEchoCount,
-          type: 'intro',
-        }, { autoSpeak: true, pose: 'pointing', poseDurationMs: 3800 });
+      santaText = '';
+      if (action.type === 'restart') {
+        trackedRecentMoves = [];
+        lastPlayerPosKey = curPosKey;
+        trackedAttempts += prevTurn > 0 ? 1 : 0;
       }
-    } else if (state.screen === 'levelComplete' && prevScreen !== 'levelComplete') {
-      const isChoirDone = nextMelody.length > 0 || state.levelId === 'echo-choir';
-      showSantaLine({
-        levelId: state.levelId,
-        levelIndex: state.levelIndex,
-        levelName: state.levelName,
-        objective: state.objective,
-        melody: nextMelody,
-        melodyProgress: nextProg,
-        turn: nextTurn,
-        echoCount: curEchoCount,
-        type: 'victory',
-      }, { autoSpeak: true, pose: 'dancing', poseDurationMs: isChoirDone ? 6000 : 4200 });
-    } else if (state.screen === 'victory' && prevScreen !== 'victory') {
-      showSantaLine({ type: 'campaignVictory' }, { autoSpeak: true, pose: 'victoryDance', poseDurationMs: 0 });
-    } else if (state.screen === 'playing') {
-      // Gentle progress encouragements once per milestone
-      if (nextMelody.length > 0 && nextProg > lastSantaMelodyStage && nextProg < nextMelody.length) {
-        lastSantaMelodyStage = nextProg;
-        showSantaLine({
-          levelId: state.levelId,
-          levelIndex: state.levelIndex,
-          levelName: state.levelName,
-          objective: state.objective,
-          melody: nextMelody,
-          melodyProgress: nextProg,
-          turn: nextTurn,
-          echoCount: curEchoCount,
-          type: 'encouragement',
-          progressTag: nextProg === 1 ? 'progressMelody1' : 'progressMelody2',
-        }, { autoSpeak: true, pose: 'happy', poseDurationMs: 2600 });
-      } else if (nextMelody.length > 0 && nextProg >= nextMelody.length && !lastSantaGateOpen) {
-        lastSantaGateOpen = true;
-        lastSantaMelodyStage = nextProg;
-        showSantaLine({
-          levelId: state.levelId,
-          levelIndex: state.levelIndex,
-          levelName: state.levelName,
-          objective: state.objective,
-          melody: nextMelody,
-          melodyProgress: nextProg,
-          turn: nextTurn,
-          echoCount: curEchoCount,
-          type: 'encouragement',
-          progressTag: 'progressGate',
-        }, { autoSpeak: true, pose: 'dancing', poseDurationMs: 3200 });
-      } else if (anyLanternLit && !lastSantaLantern) {
-        lastSantaLantern = true;
-        showSantaLine({
-          levelId: state.levelId,
-          levelIndex: state.levelIndex,
-          levelName: state.levelName,
-          objective: state.objective,
-          turn: nextTurn,
-          echoCount: curEchoCount,
-          type: 'encouragement',
-          progressTag: 'progressLantern',
-        }, { autoSpeak: true, pose: 'happy', poseDurationMs: 2800 });
-      } else if (anyGateOpen && !lastSantaGateOpen) {
-        lastSantaGateOpen = true;
-        showSantaLine({
-          levelId: state.levelId,
-          levelIndex: state.levelIndex,
-          levelName: state.levelName,
-          objective: state.objective,
-          turn: nextTurn,
-          echoCount: curEchoCount,
-          type: 'encouragement',
-          progressTag: 'progressGate',
-        }, { autoSpeak: true, pose: 'happy', poseDurationMs: 2800 });
-      } else if (curEchoCount > lastSantaEchoMilestone && lastSantaEchoMilestone === 0) {
-        lastSantaEchoMilestone = curEchoCount;
-        showSantaLine({
-          levelId: state.levelId,
-          levelIndex: state.levelIndex,
-          levelName: state.levelName,
-          objective: state.objective,
-          melody: nextMelody,
-          melodyProgress: nextProg,
-          turn: nextTurn,
-          echoCount: curEchoCount,
-          type: 'encouragement',
-          progressTag: 'progressEcho',
-        }, { autoSpeak: true, pose: 'happy', poseDurationMs: 2800 });
+    } else if (isNewAction && action.type === 'title') {
+      santaLineToken += 1;
+      santaVisible = false;
+      santaText = '';
+      welcomeBubbleDone = false;
+      welcomeBubbleState = 'hidden';
+    }
+
+    const actionEvents = isNewAction && action.type === 'action' && Array.isArray(action.events)
+      ? action.events.filter((ev) => ev && typeof ev === 'object')
+      : null;
+    const playerBlocks = actionEvents
+      ? actionEvents.filter((ev) => ev.type === 'blocked' && (ev.actor === 0 || ev.actor === undefined))
+      : [];
+    const bellEvents = actionEvents ? actionEvents.filter((ev) => ev.type === 'bellRung') : [];
+
+    let playerWrongBell = null;
+
+    if (!startsLevel) {
+      // Rewind / attempt counters (turn reset back to 0).
+      if (nextTurn === 0 && prevTurn > 0 && !(isNewAction && action.type === 'restart')) {
+        trackedRewinds += 1;
+        trackedAttempts += 1;
+      }
+
+      // Recent moves and blocked-move mistakes from action telemetry.
+      if (isNewAction && action.type === 'action') {
+        if (nextTurn > prevTurn) {
+          if (playerBlocks.length > 0) {
+            const gateId = playerBlocks[0].gateId;
+            trackedRecentMoves.push(gateId ? `blocked at gate ${gateId}` : 'blocked by a wall');
+          } else if (curPosKey && curPosKey !== prevPosKeySaved) {
+            trackedRecentMoves.push(`(${state.player.x}, ${state.player.y})`);
+          } else {
+            trackedRecentMoves.push('wait');
+          }
+          if (trackedRecentMoves.length > 20) trackedRecentMoves = trackedRecentMoves.slice(-20);
+        }
+        if (playerBlocks.length > 0) {
+          const gateId = playerBlocks[0].gateId;
+          trackedMistakes += 1;
+          trackedRecentMistakes.push(gateId ? `blocked at gate ${gateId}` : 'blocked by a wall');
+          if (trackedRecentMistakes.length > 10) trackedRecentMistakes = trackedRecentMistakes.slice(-10);
+        }
+      } else if (!isNewAction && nextTurn > prevTurn) {
+        // Fallback for callers that feed state snapshots without action telemetry.
+        if (curPosKey && curPosKey !== prevPosKeySaved) {
+          trackedRecentMoves.push(`(${state.player.x}, ${state.player.y})`);
+        } else {
+          trackedRecentMoves.push('wait');
+        }
+        if (trackedRecentMoves.length > 20) trackedRecentMoves = trackedRecentMoves.slice(-20);
+      }
+      lastPlayerPosKey = curPosKey;
+
+      // Melody bookkeeping. Only an actual drop in melody progress counts as a
+      // wrong bell, and only bells rung by the player (actor 0) count as a mistake.
+      // Walking over G/E at progress 0 or echo bells never scold the player.
+      if (nextMelody.length > 0) {
+        if (bellEvents.length > 0) {
+          let running = prevProg;
+          for (const ev of bellEvents) {
+            const beforeEvent = running;
+            const expected = nextMelody[beforeEvent];
+            let computedAfter = beforeEvent;
+            if (beforeEvent < nextMelody.length) {
+              if (ev.note === expected) computedAfter = beforeEvent + 1;
+              else if (ev.note === nextMelody[0]) computedAfter = 1;
+              else computedAfter = 0;
+            }
+            const after = Number.isInteger(ev.progress) ? ev.progress : computedAfter;
+            if ((ev.actor === 0 || ev.actor === undefined)
+              && beforeEvent > 0
+              && after < beforeEvent) {
+              playerWrongBell = { note: ev.note, resetTo: after };
+            }
+            running = after;
+          }
+        } else if (nextProg < prevProg && prevProg > 0 && nextTurn > prevTurn) {
+          // Telemetry without bell event details (or snapshot-only callers).
+          playerWrongBell = {
+            note: nextProg === 1 ? nextMelody[0] : '',
+            resetTo: nextProg,
+          };
+        }
+
+        if (nextTurn === 0) {
+          melodyResetNotice = '';
+        } else if (playerWrongBell) {
+          trackedMistakes += 1;
+          trackedRecentMistakes.push(
+            playerWrongBell.note
+              ? `rang ${playerWrongBell.note} out of order`
+              : 'wrong melody bell order',
+          );
+          if (trackedRecentMistakes.length > 10) trackedRecentMistakes = trackedRecentMistakes.slice(-10);
+          melodyResetNotice = playerWrongBell.note === nextMelody[0] || nextProg === 1
+            ? `Restarted on ${nextMelody[0]}.`
+            : `Tune reset — play ${nextMelody[0]} first.`;
+          if (melodyResetTimer) window.clearTimeout(melodyResetTimer);
+          melodyResetTimer = window.setTimeout(() => {
+            melodyResetNotice = '';
+            renderHud();
+          }, 2600);
+        } else if (nextProg < prevProg && nextTurn > prevTurn) {
+          // An echo's bell reset the tune: show the notice honestly without
+          // counting a player mistake or scolding the player.
+          melodyResetNotice = nextProg === 1
+            ? `Restarted on ${nextMelody[0]}.`
+            : `Tune reset — play ${nextMelody[0]} first.`;
+          if (melodyResetTimer) window.clearTimeout(melodyResetTimer);
+          melodyResetTimer = window.setTimeout(() => {
+            melodyResetNotice = '';
+            renderHud();
+          }, 2600);
+        } else if (nextProg > prevProg) {
+          melodyResetNotice = '';
+        }
+      }
+      lastMelodyProgress = nextProg;
+    }
+
+    // Pick at most one Santa reaction for this update, by priority.
+    let reaction = null;
+    if (state.screen === 'playing' && !startsLevel) {
+      const newlyAllGatesOpen = allGatesOpen && !prevAllGatesOpen;
+      const newlyLitLantern = [...curSwitchesLitIds].some((id) => !prevSwitchesLitIds.has(id));
+      const newEchoAdded = curEchoCount > prevEchoCount;
+      const melodyAdvanced = nextMelody.length > 0 && nextTurn > prevTurn && nextProg > prevProg;
+      if (playerWrongBell) {
+        const isResetC = playerWrongBell.note === nextMelody[0];
+        reaction = {
+          tag: isResetC ? 'progressMelodyResetC' : 'progressMelodyReset',
+          pose: 'talking',
+          poseDurationMs: 4200,
+          mood: 'encouraging',
+        };
+      } else if (newlyAllGatesOpen) {
+        reaction = { tag: 'progressGate', pose: 'dancing', poseDurationMs: 3400, mood: 'happy' };
+      } else if (newlyLitLantern) {
+        reaction = { tag: 'progressLantern', pose: 'happy', poseDurationMs: 2800, mood: 'happy' };
+      } else if (melodyAdvanced && nextProg < nextMelody.length) {
+        reaction = {
+          tag: nextProg === 1 ? 'progressMelody1' : 'progressMelody2',
+          pose: 'happy',
+          poseDurationMs: 2800,
+          mood: 'happy',
+        };
+      } else if (newEchoAdded) {
+        reaction = { tag: 'progressEcho', pose: 'happy', poseDurationMs: 2800, mood: 'happy' };
+      } else if (playerBlocks.length > 0 && Date.now() - lastBlockedReactionAt > 7000) {
+        lastBlockedReactionAt = Date.now();
+        reaction = { tag: 'progressBlocked', pose: 'talking', poseDurationMs: 3600, mood: 'encouraging' };
       }
     }
 
-    // Persist lightweight campaign progress so Dashboard Continue restores level.
-    if (state.screen === 'playing' || state.screen === 'levelComplete') {
+    // Smart non-spammy Santa triggers: one line per screen change or milestone.
+    const enteringLevel = state.screen === 'playing'
+      && (prevScreen !== 'playing' || lastSantaLevelIntro !== state.levelIndex);
+    if (state.screen === 'title') {
+      if (!santaHasSpokenTitle) {
+        santaHasSpokenTitle = true;
+        // Keep the landing page welcome bubble independent from story dialogue.
+        santaVisible = false;
+      }
+    } else if (enteringLevel) {
+      hideWelcomeBubbleImmediately();
+      lastSantaLevelIntro = state.levelIndex;
+      showSantaLine(
+        { type: 'intro' },
+        { autoSpeak: true, pose: 'pointing', poseDurationMs: 3800 },
+      );
+    } else if (state.screen === 'levelComplete' && prevScreen !== 'levelComplete') {
+      const isMelodyDone = nextMelody.length > 0 || state.levelId === 'echo-choir';
+      showSantaLine(
+        { type: 'victory' },
+        {
+          autoSpeak: true,
+          pose: 'dancing',
+          poseDurationMs: isMelodyDone ? 6000 : 4200,
+          mood: 'celebrating',
+        },
+      );
+    } else if (state.screen === 'victory' && prevScreen !== 'victory') {
+      showSantaLine(
+        { type: 'campaignVictory' },
+        { autoSpeak: true, pose: 'victoryDance', poseDurationMs: 0, mood: 'celebrating' },
+      );
+    } else if (state.screen === 'playing' && reaction) {
+      showSantaLine(
+        { type: 'encouragement', progressTag: reaction.tag },
+        {
+          autoSpeak: true,
+          pose: reaction.pose,
+          poseDurationMs: reaction.poseDurationMs,
+          mood: reaction.mood,
+        },
+      );
+    }
+
+    // Persist lightweight campaign progress so Dashboard Continue & unlocks survive reload.
+    if (state.screen === 'playing' || state.screen === 'levelComplete' || state.screen === 'victory') {
+      const currentMeta = levels[state.levelIndex ?? 0] || {};
+      const mergedCompleted = [...new Set([
+        ...(Array.isArray(savedProgress?.completedLevels) ? savedProgress.completedLevels : []),
+        ...(Array.isArray(state.stats?.completedLevels) ? state.stats.completedLevels : []),
+      ])];
+      const mergedBestTurns = {
+        ...(savedProgress?.bestTurns || {}),
+        ...(state.stats?.bestTurns || {}),
+      };
+      if (state.screen === 'levelComplete' && currentMeta.id && Number(state.turn ?? 0) > 0) {
+        const t = Number(state.turn);
+        if (!Number.isFinite(mergedBestTurns[currentMeta.id]) || t < mergedBestTurns[currentMeta.id]) {
+          mergedBestTurns[currentMeta.id] = t;
+        }
+        if (!mergedCompleted.includes(currentMeta.id)) mergedCompleted.push(currentMeta.id);
+      }
+      const nextUnlocked = computeUnlockedLevelIds(
+        levels,
+        mergedCompleted,
+        [...(savedProgress?.unlockedLevelIds || []), currentMeta.id].filter(Boolean),
+      );
       const nextSave = {
+        version: 2,
+        levelId: state.levelId || currentMeta.id || '',
         levelIndex: state.levelIndex ?? 0,
-        completedLevels: Array.isArray(state.stats?.completedLevels) ? state.stats.completedLevels : [],
+        completedLevels: mergedCompleted,
+        unlockedLevelIds: nextUnlocked,
+        bestTurns: mergedBestTurns,
         turn: Number(state.turn ?? 0),
         echoCount: Array.isArray(state.echoes) ? state.echoes.length : 0,
-        levelName: state.levelName || levels[state.levelIndex ?? 0]?.name || '',
+        levelName: state.levelName || currentMeta.name || '',
       };
       savedProgress = nextSave;
       saveProgressData(nextSave);
@@ -1630,7 +2689,22 @@ export function createGameUI(root, options = {}) {
    */
   function startTutorial() {
     stopTutorial();
-    const steps = getTutorialSteps();
+    const tutorialLevelId = state.levelId || levels[state.levelIndex ?? 0]?.id || 'first-echo';
+    const tutorialMeta = levels[state.levelIndex ?? 0] || {};
+    const tutorialName = state.levelName || tutorialMeta.name || '';
+    const tutorialBrief = getLevelBrief(tutorialLevelId, {
+      levelName: tutorialName,
+      objective: state.objective || tutorialMeta.objective || tutorialMeta.idea || '',
+      hint: tutorialMeta.hint || state.hint || '',
+      santaIntro: tutorialMeta.santaIntro || '',
+      challenge: tutorialMeta.challenge || '',
+      melody: Array.isArray(state.melody) ? state.melody : [],
+    });
+    const steps = buildTutorialSteps(
+      tutorialLevelId,
+      { ...state, levelName: tutorialName || state.levelName || '' },
+      tutorialBrief,
+    );
     saveTutorialSeen();
 
     if (typeof driverFactory === 'function') {
@@ -1764,9 +2838,27 @@ export function createGameUI(root, options = {}) {
       return;
     }
 
+    const chapterBtn = e.target.closest('[data-toggle-chapter]');
+    if (chapterBtn) {
+      const targetId = chapterBtn.getAttribute('data-toggle-chapter') || '';
+      const currentLevel = levels[state.levelIndex] || levels[savedProgress?.levelIndex ?? 0] || levels[0];
+      const fallbackId = currentLevel?.chapterId || chapters[0]?.id || '';
+      const activeId = expandedChapterId === '__none__' ? '' : (expandedChapterId || fallbackId);
+      expandedChapterId = activeId === targetId ? '__none__' : targetId;
+      callbacks.onUiSound('uiClick');
+      renderOverlay();
+      return;
+    }
+
     const levelBtn = e.target.closest('[data-select-level]');
     if (levelBtn) {
+      if (levelBtn.disabled || levelBtn.getAttribute('aria-disabled') === 'true') return;
       const idx = Number(levelBtn.getAttribute('data-select-level'));
+      const targetLvl = levels[idx];
+      if (targetLvl?.id) {
+        const { unlocked } = getProgressSets();
+        if (!unlocked.has(targetLvl.id)) return;
+      }
       modalView = null;
       lastModalView = null;
       clearCopyFeedback();
@@ -1789,14 +2881,22 @@ export function createGameUI(root, options = {}) {
       else if (id === 'lantern') active?.play?.('lanternOn');
       else if (id === 'rewind') active?.play?.('rewind');
       else if (id === 'victory') active?.play?.('victory');
-      else if (id === 'santa') santa.speak(santa.getFallbackDialogue({ levelId: 'echo-choir', type: 'intro' }), 'greeting:ho-ho-ho', { force: true });
+      else if (id === 'santa') {
+        // Play the real local "Ho ho ho!" recording when available; otherwise
+        // the server voice speaks the same short line. Never attach the long
+        // intro text to the short ho-ho-ho clip key.
+        if (typeof santa.playLaugh === 'function') santa.playLaugh();
+        else santa.speak('Ho ho ho!', 'greeting:ho-ho-ho', { force: true, mood: 'happy' });
+      }
       return;
     }
 
     const guidanceBtn = e.target.closest('[data-guidance-mode]');
     if (guidanceBtn) {
       santaGuidanceMode = guidanceBtn.getAttribute('data-guidance-mode') || 'normal';
+      santaSuggestedMode = null;
       renderOverlay();
+      focusSantaChatInput();
       return;
     }
 
@@ -1806,7 +2906,13 @@ export function createGameUI(root, options = {}) {
     if (actionEl.classList.contains('eoc-backdrop') && e.target !== actionEl) return;
 
     const action = actionEl.getAttribute('data-action');
-    getActiveAudio()?.unlock?.();
+    const activeForUnlock = getActiveAudio();
+    const turningMusicOff = action === 'toggle-music'
+      && !(activeForUnlock?.isMuted ? activeForUnlock.isMuted() : muted)
+      && !(activeForUnlock?.isMusicMuted ? activeForUnlock.isMusicMuted() : musicMuted);
+    if (!turningMusicOff) {
+      activeForUnlock?.unlock?.();
+    }
     callbacks.onUiSound('uiClick');
 
     switch (action) {
@@ -1842,6 +2948,14 @@ export function createGameUI(root, options = {}) {
         clearSavedProgress();
         savedProgress = null;
         lastSantaLevelIntro = -1;
+        levelBriefDismissed = false;
+        lastBriefKey = '';
+        santaChatMessages = [];
+        santaChatPending = false;
+        santaSuggestedMode = null;
+        santaLineToken += 1;
+        santaVisible = false;
+        santaText = '';
         setSantaPose('happy', 1800);
         applySantaAvatarPose('happy');
         modalView = null;
@@ -1867,6 +2981,7 @@ export function createGameUI(root, options = {}) {
         if (!santaChatOpen) stopMicRecognition();
         renderHud();
         renderOverlay();
+        if (santaChatOpen) focusSantaChatInput();
         break;
       case 'close-santa-chat':
         santaChatOpen = false;
@@ -1879,6 +2994,7 @@ export function createGameUI(root, options = {}) {
         break;
       case 'open-levels':
         hideWelcomeBubbleImmediately();
+        expandedChapterId = null;
         modalView = 'levelSelect';
         renderHud();
         renderOverlay();
@@ -1912,25 +3028,37 @@ export function createGameUI(root, options = {}) {
           callbacks.onPlay();
           window.setTimeout(startTutorial, 280);
         } else {
+          // Replaying the tour from the pause menu must also resume the room;
+          // otherwise the tutorial closes while the game stays frozen.
+          if (state.screen === 'paused') callbacks.onPauseToggle(false);
           startTutorial();
         }
         break;
       case 'mute':
         muted = !muted;
         updateMuteButton();
+        renderSantaCard();
+        updateVoiceStatusDom();
         if (state.screen === 'title' || state.screen === 'paused') renderOverlay();
         callbacks.onMuteToggle(muted);
         break;
       case 'toggle-music': {
-        musicMuted = !musicMuted;
         const active = getActiveAudio();
-        if (active) {
-          active.unlock();
-          if (muted && !musicMuted) {
+        const curMuted = active?.isMuted ? active.isMuted() : muted;
+        const curMusicMuted = active?.isMusicMuted ? active.isMusicMuted() : musicMuted;
+        const currentlyOn = !curMuted && !curMusicMuted;
+        if (currentlyOn) {
+          musicMuted = true;
+          active?.setMusicMuted(true);
+        } else {
+          musicMuted = false;
+          if (curMuted) {
             muted = false;
+            active?.setMuted(false);
             callbacks.onMuteToggle(false);
           }
-          active.setMusicMuted(musicMuted);
+          active?.unlock?.();
+          active?.setMusicMuted(false);
         }
         callbacks.onMusicToggle(musicMuted);
         updateMuteButton();
@@ -1992,11 +3120,11 @@ export function createGameUI(root, options = {}) {
         const nextVoiceMuted = !santa.isVoiceMuted();
         santa.setVoiceMuted(nextVoiceMuted);
         if (!nextVoiceMuted && santaVisible && !santa.wasSkipped?.()) santa.replay();
-        renderSantaCard();
         root.querySelectorAll('[data-action="santa-voice"]').forEach((btn) => {
           const isPill = btn.classList.contains('eoc-audio-pill');
+          const longLabel = isPill || btn.getAttribute('data-voice-label') === 'santa';
           const voiceOn = !nextVoiceMuted;
-          btn.textContent = isPill
+          btn.textContent = longLabel
             ? `Santa Voice: ${voiceOn ? 'On' : 'Off'}`
             : `Voice: ${voiceOn ? 'On' : 'Off'}`;
           btn.setAttribute('aria-pressed', voiceOn ? 'true' : 'false');
@@ -2005,26 +3133,36 @@ export function createGameUI(root, options = {}) {
             btn.classList.toggle('is-off', !voiceOn);
           }
         });
+        renderSantaCard();
+        updateInlineSantaDom();
+        updateVoiceStatusDom();
         break;
       }
       case 'santa-replay':
         santaVisible = true;
         renderSantaCard();
         santa.replay();
+        updateVoiceStatusDom();
         break;
       case 'santa-skip':
+        // Skip stops voice only. Subtitles stay on screen in cards, inline
+        // boxes, and chat messages; the status says honestly that voice stopped.
+        santaLineToken += 1;
         if (typeof santa.skip === 'function') santa.skip();
         else santa.stopSpeaking();
-        santaVisible = false;
         renderSantaCard();
-        const inlineBox = elOverlayHost.querySelector('.eoc-santa-inline');
-        if (inlineBox) inlineBox.hidden = true;
+        updateInlineSantaDom();
+        updateVoiceStatusDom();
         break;
       case 'copy-report':
         void handleCopyRunReport();
         break;
-      case 'dismiss-choir-intro':
-        choirIntroDismissed = true;
+      case 'santa-collapse':
+        santaCollapsed = !santaCollapsed;
+        renderSantaCard();
+        break;
+      case 'dismiss-level-brief':
+        levelBriefDismissed = true;
         renderHud();
         break;
       case 'next-level':
@@ -2035,7 +3173,10 @@ export function createGameUI(root, options = {}) {
       case 'title':
         modalView = null;
         lastSantaLevelIntro = -1;
-        santa.stopSpeaking();
+        santaLineToken += 1;
+        santa.stopSpeaking?.();
+        santaVisible = false;
+        santaText = '';
         clearCopyFeedback();
         callbacks.onReturnToTitle();
         break;
@@ -2047,11 +3188,48 @@ export function createGameUI(root, options = {}) {
   // Visual press feedback on the compact keycap strip
   const onKeyDown = (e) => {
     const k = e.key.toLowerCase();
+    const typing = isEditableTarget(e.target) || isEditableTarget(document.activeElement);
+
+    if (k === 'escape' && santaChatOpen) {
+      e.preventDefault();
+      santaChatOpen = false;
+      stopMicRecognition();
+      renderHud();
+      renderOverlay();
+      return;
+    }
+
+    if (k === 'escape' && modalView) {
+      e.preventDefault();
+      modalView = null;
+      renderHud();
+      renderOverlay();
+      return;
+    }
+
+    // Never handle or flash gameplay shortcuts while typing or inside a modal dialog.
+    if (typing || santaChatOpen || modalView) {
+      if (
+        k === 'enter'
+        && !e.shiftKey
+        && !e.isComposing
+        && santaChatOpen
+        && e.target?.matches?.('[data-role="santa-chat-input"]')
+      ) {
+        e.preventDefault();
+        const input = e.target;
+        const q = input.value || '';
+        input.value = '';
+        void submitSantaQuestion(q);
+      }
+      return;
+    }
+
     if (k === 'm') {
       flashKeyIndicator('mute');
       return;
     }
-    if (state.screen === 'playing' && !modalView) {
+    if (state.screen === 'playing') {
       if (k === 'w' || k === 'a' || k === 's' || k === 'd' || e.key.startsWith('Arrow')) flashKeyIndicator('move');
       else if (k === ' ') flashKeyIndicator('wait');
       else if (k === 'r') {
@@ -2059,12 +3237,6 @@ export function createGameUI(root, options = {}) {
       } else if (k === 'backspace') flashKeyIndicator('restart');
       else if (k === 'h') flashKeyIndicator('hint');
       else if (k === 'escape') flashKeyIndicator('pause');
-      return;
-    }
-    if (k === 'escape' && modalView) {
-      modalView = null;
-      renderHud();
-      renderOverlay();
     }
   };
 
@@ -2085,7 +3257,7 @@ export function createGameUI(root, options = {}) {
     const form = e.target.closest('[data-role="santa-chat-form"]');
     if (!form) return;
     e.preventDefault();
-    const input = form.querySelector('input[name="question"]');
+    const input = form.querySelector('[data-role="santa-chat-input"], input[name="question"], textarea[name="question"]');
     const q = input?.value || '';
     if (input) input.value = '';
     void submitSantaQuestion(q);
@@ -2095,10 +3267,20 @@ export function createGameUI(root, options = {}) {
   root.addEventListener('input', onInput);
   root.addEventListener('submit', onSubmit);
   window.addEventListener('keydown', onKeyDown);
+  const onViewportResize = () => scheduleLayoutMeasure();
+  window.addEventListener('resize', onViewportResize);
+
+  if (typeof ResizeObserver !== 'undefined') {
+    layoutResizeObserver = new ResizeObserver(() => scheduleLayoutMeasure());
+    for (const el of [elHud, elCompanionRail, elBottom, elLevelBrief, elSantaCard]) {
+      if (el) layoutResizeObserver.observe(el);
+    }
+  }
 
   // Initial render
   renderHud();
   renderOverlay();
+  scheduleLayoutMeasure();
 
   return {
     updateState,
@@ -2108,7 +3290,9 @@ export function createGameUI(root, options = {}) {
     setMuted(value) {
       muted = !!value;
       updateMuteButton();
-      if (state.screen === 'title') renderOverlay();
+      if (state.screen === 'title' || state.screen === 'paused' || modalView === 'audio') {
+        renderOverlay();
+      }
     },
     openModal(name) {
       modalView = name === 'levelSelect' || name === 'instructions' ? name : null;
@@ -2136,6 +3320,16 @@ export function createGameUI(root, options = {}) {
       root.removeEventListener('input', onInput);
       root.removeEventListener('submit', onSubmit);
       window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('resize', onViewportResize);
+      if (layoutResizeObserver) {
+        layoutResizeObserver.disconnect();
+        layoutResizeObserver = null;
+      }
+      if (layoutRafId) {
+        if (typeof window.cancelAnimationFrame === 'function') window.cancelAnimationFrame(layoutRafId);
+        else window.clearTimeout(layoutRafId);
+        layoutRafId = 0;
+      }
       autoAnimateControllers = [];
       root.innerHTML = '';
     },

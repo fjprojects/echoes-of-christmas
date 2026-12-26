@@ -35,6 +35,8 @@ import {
 import { createEffects } from './effects.js';
 import { getSantaPose } from './santa.js';
 
+import { LEVEL_BY_ID } from '../game/campaignManifest.js';
+
 const PHASE_TO_SCREEN = Object.freeze({
   title: 'title',
   playing: 'playing',
@@ -45,23 +47,17 @@ const PHASE_TO_SCREEN = Object.freeze({
   victory: 'victory',
 });
 
-const LEVEL_MIN_ECHOES = Object.freeze({
-  'first-echo': 1,
-  'two-hands': 2,
-  'lantern-grove': 3,
-  'echo-choir': 1,
-});
-
 /**
- * Determine the intended minimum echo count from level metadata rather than
- * guessing blindly from the level index (e.g. Echo Choir needs 1 echo, not 4).
+ * Determine the intended minimum echo count strictly from central level metadata
+ * rather than guessing from the level index.
  */
 export function getLevelMinEchoes(level, levelIndex = 0) {
   if (Number.isInteger(level?.minEchoes) && level.minEchoes >= 1) {
     return level.minEchoes;
   }
-  if (level?.id && LEVEL_MIN_ECHOES[level.id] !== undefined) {
-    return LEVEL_MIN_ECHOES[level.id];
+  const meta = level?.id ? LEVEL_BY_ID[level.id] : null;
+  if (meta && Number.isInteger(meta.minEchoes) && meta.minEchoes >= 1) {
+    return meta.minEchoes;
   }
   if (Array.isArray(level?.melody) && level.melody.length > 0) {
     return 1;
@@ -144,11 +140,12 @@ export function controllerToPresentationState(controller) {
   const treeTier = screen === 'victory' || screen === 'title'
     ? 3
     : screen === 'levelComplete'
-      ? Math.min(3, (levelIndex ?? 0) + 1)
-      : (levelIndex ?? 0);
+      ? Math.min(3, Math.ceil((((levelIndex ?? 0) + 1) / 25) * 3))
+      : Math.min(2, Math.floor((levelIndex ?? 0) / 8));
 
   const recording = Array.isArray(controller.recording) ? controller.recording : [];
   const canRewind = screen === 'playing' && recording.length > 0;
+  const manifestMeta = level?.id ? LEVEL_BY_ID[level.id] : null;
 
   return {
     screen,
@@ -156,6 +153,12 @@ export function controllerToPresentationState(controller) {
     levelId: level.id,
     levelName: level.title,
     levelSubtitle: `Level ${level.number ?? (levelIndex ?? 0) + 1}`,
+    chapterId: manifestMeta?.chapterId || '',
+    chapterNumber: manifestMeta?.chapterNumber || 1,
+    chapterTitle: manifestMeta?.chapterTitle || '',
+    difficulty: manifestMeta?.difficulty || '',
+    parTurns: manifestMeta?.parTurns ?? null,
+    santaIntro: manifestMeta?.santaIntro || '',
     objective: level.objective || '',
     hint: level.hint || '',
     treeTier,
@@ -355,6 +358,61 @@ function easeOutCubic(t) {
   return 1 - Math.pow(1 - t, 3);
 }
 
+/**
+ * Compute board placement strictly inside the unobstructed viewport rectangle
+ * left over after reserving space for HUD bars and the Santa dialogue panel.
+ */
+export function computeBoardLayout(viewportW, viewportH, gridW, gridH, insets = {}) {
+  const width = Math.max(1, Number(viewportW) || 1);
+  const height = Math.max(1, Number(viewportH) || 1);
+  const cols = Math.max(1, Number(gridW) || 1);
+  const rows = Math.max(1, Number(gridH) || 1);
+
+  const inTop = Math.max(0, Number(insets.top) || 0);
+  const inRight = Math.max(0, Number(insets.right) || 0);
+  const inBottom = Math.max(0, Number(insets.bottom) || 0);
+  const inLeft = Math.max(0, Number(insets.left) || 0);
+
+  const baseTop = Math.max(64, height * 0.11);
+  const baseBottom = Math.max(68, height * 0.11);
+  const baseSide = Math.max(16, Math.min(48, width * 0.04));
+
+  // Clamp total reserved space so even extreme viewports retain a visible board.
+  const padTop = Math.min(height * 0.42, Math.max(baseTop, inTop > 0 ? inTop + 12 : baseTop));
+  const padBottom = Math.min(height * 0.56, Math.max(baseBottom, inBottom > 0 ? inBottom + 12 : baseBottom));
+  const padLeft = Math.min(width * 0.35, Math.max(baseSide, inLeft > 0 ? inLeft + 14 : baseSide));
+  const padRight = Math.min(width * 0.42, Math.max(baseSide, inRight > 0 ? inRight + 14 : baseSide));
+
+  const availW = Math.max(120, width - padLeft - padRight);
+  const availH = Math.max(96, height - padTop - padBottom);
+
+  const maxTile = 84;
+  const minTile = 16;
+  const rawTile = Math.floor(Math.min(availW / cols, availH / rows));
+  const tileSize = Math.max(minTile, Math.min(maxTile, rawTile));
+
+  const boardW = tileSize * cols;
+  const boardH = tileSize * rows;
+  const offsetX = Math.floor(padLeft + (availW - boardW) / 2);
+  const offsetY = Math.floor(padTop + (availH - boardH) / 2);
+
+  return {
+    tileSize,
+    offsetX,
+    offsetY,
+    boardW,
+    boardH,
+    safeRect: {
+      left: padLeft,
+      top: padTop,
+      right: width - padRight,
+      bottom: height - padBottom,
+      width: availW,
+      height: availH,
+    },
+  };
+}
+
 export function createRenderer(canvas, options = {}) {
   if (!canvas || typeof canvas.getContext !== 'function') {
     throw new Error('createRenderer requires a valid HTMLCanvasElement');
@@ -388,7 +446,8 @@ export function createRenderer(canvas, options = {}) {
   let height = 720;
   let dpr = 1;
 
-  // Board layout geometry (computed from viewport & grid size)
+  // Board layout geometry (computed from viewport, grid size & UI safe insets)
+  let uiInsets = { top: 0, right: 0, bottom: 0, left: 0 };
   let layout = { tileSize: 56, offsetX: 0, offsetY: 0, boardW: 0, boardH: 0 };
   let treeAnchor = { x: 640, y: 500, height: 280 };
 
@@ -461,33 +520,23 @@ export function createRenderer(canvas, options = {}) {
       return;
     }
 
-    // Reserve breathing room for HUD top/bottom and background Great Everlight
-    const padTop = Math.max(82, height * 0.14);
-    const padBottom = Math.max(88, height * 0.14);
-    const padSide = Math.max(40, width * 0.08);
-    const availW = Math.max(200, width - padSide * 2);
-    const availH = Math.max(180, height - padTop - padBottom);
-
-    const maxTile = 84;
-    const minTile = 28;
-    const tileSize = Math.max(
-      minTile,
-      Math.min(maxTile, Math.floor(Math.min(availW / state.gridWidth, availH / state.gridHeight)))
+    // Compute board strictly inside the unobstructed region outside HUD & Santa dialogue panel.
+    const nextLayout = computeBoardLayout(
+      width,
+      height,
+      state.gridWidth,
+      state.gridHeight,
+      uiInsets,
     );
-
-    const boardW = tileSize * state.gridWidth;
-    const boardH = tileSize * state.gridHeight;
-    const offsetX = Math.floor((width - boardW) / 2);
-    const offsetY = Math.floor(padTop + (availH - boardH) / 2);
-
+    const { tileSize, offsetX, offsetY, boardW, boardH } = nextLayout;
     layout = { tileSize, offsetX, offsetY, boardW, boardH };
 
-    // Tuck The Great Everlight behind/beside the top edge of the board
-    const treeH = Math.max(115, Math.min(height * 0.28, padTop * 1.95));
+    // Tuck The Great Everlight behind/beside the board without invading the UI rail.
+    const treeH = Math.max(96, Math.min(height * 0.28, offsetY * 1.65));
     const hasSideSpace = offsetX > 150;
     treeAnchor = hasSideSpace
       ? { x: Math.max(88, offsetX * 0.48), y: offsetY + boardH * 0.45, height: Math.min(260, height * 0.40) }
-      : { x: width * 0.5, y: Math.max(treeH + 14, offsetY + 8), height: treeH };
+      : { x: offsetX + boardW * 0.5, y: Math.max(treeH + 10, offsetY + 6), height: treeH };
   }
 
   function tileToWorld(gx, gy) {
@@ -1203,9 +1252,9 @@ export function createRenderer(canvas, options = {}) {
       // Gameplay puzzle board (strictly crisp, zero parallax)
       drawBoard(ctx);
 
-      // Draw living Santa on the right side of the board when there is comfortable desktop space
-      const rightSpace = width - (layout.offsetX + layout.boardW);
-      if (rightSpace > 125) {
+      // Draw living Santa on the right side only when the side dialogue rail is not occupying it.
+      const rightSpace = width - (layout.offsetX + layout.boardW) - uiInsets.right;
+      if (uiInsets.right < 40 && rightSpace > 125) {
         const santaSize = Math.max(58, Math.min(82, rightSpace * 0.56));
         const santaX = layout.offsetX + layout.boardW + rightSpace * 0.52;
         const santaY = layout.offsetY + layout.boardH * 0.54;
@@ -1289,11 +1338,42 @@ export function createRenderer(canvas, options = {}) {
   updateSize();
   rafId = window.requestAnimationFrame(loop);
 
+  function setInsets(next = {}) {
+    const clean = {
+      top: Math.max(0, Math.round(Number(next.top) || 0)),
+      right: Math.max(0, Math.round(Number(next.right) || 0)),
+      bottom: Math.max(0, Math.round(Number(next.bottom) || 0)),
+      left: Math.max(0, Math.round(Number(next.left) || 0)),
+    };
+    if (
+      clean.top === uiInsets.top
+      && clean.right === uiInsets.right
+      && clean.bottom === uiInsets.bottom
+      && clean.left === uiInsets.left
+    ) {
+      return;
+    }
+    uiInsets = clean;
+    computeLayout();
+    // Actor visuals store grid coordinates and convert via tileToWorld(),
+    // so snapping in-flight interpolation keeps them aligned with the new bounds.
+    for (const actor of actorVisuals.values()) {
+      if (!actor) continue;
+      actor.fromX = actor.targetX;
+      actor.fromY = actor.targetY;
+      actor.x = actor.targetX;
+      actor.y = actor.targetY;
+      actor.progress = 1;
+    }
+  }
+
   return {
     setState,
+    setInsets,
     triggerEvent,
     setReducedMotion,
     resize: updateSize,
+    getLayout: () => ({ ...layout }),
     destroy() {
       destroyed = true;
       if (rafId !== null) window.cancelAnimationFrame(rafId);

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { ACTIONS } from '../src/game/actions.js';
 import { LEVELS } from '../src/game/levels.js';
 import { GameController } from '../src/game/gameController.js';
-import { controllerToPresentationState } from '../src/presentation/renderer.js';
+import { computeBoardLayout, controllerToPresentationState } from '../src/presentation/renderer.js';
 
 const { UP, DOWN, LEFT, RIGHT, WAIT } = ACTIONS;
 
@@ -110,17 +110,20 @@ test('controllerToPresentationState maps title, gameplay, pause, and level-compl
 });
 
 test('controllerToPresentationState includes multi-plate gates, switches, and victory state', () => {
-  const controller = new GameController(LEVELS);
+  const originalFour = ['first-echo', 'two-hands', 'lantern-grove', 'echo-choir'].map((id) =>
+    LEVELS.find((lvl) => lvl.id === id),
+  );
+  const controller = new GameController(originalFour);
 
   controller.selectLevel(2);
   let snapshot = controllerToPresentationState(controller);
-  const level3 = LEVELS[2];
+  const level3 = originalFour[2];
 
   assert.equal(snapshot.screen, 'playing');
   assert.equal(snapshot.levelIndex, 2);
   assert.equal(snapshot.levelId, 'lantern-grove');
   assert.equal(snapshot.levelName, level3.title);
-  assert.equal(snapshot.levelSubtitle, 'Level 3');
+  assert.equal(snapshot.levelSubtitle, 'Level 11');
   assert.equal(snapshot.minEchoes, 3);
   assert.equal(snapshot.gridWidth, 15);
   assert.equal(snapshot.gridHeight, 11);
@@ -164,7 +167,7 @@ test('controllerToPresentationState includes multi-plate gates, switches, and vi
   playAll(controller, L3_SOLVE);
   snapshot = controllerToPresentationState(controller);
   assert.equal(snapshot.screen, 'levelComplete');
-  assert.equal(snapshot.treeTier, 3);
+  assert.equal(snapshot.treeTier, 1);
   assert.equal(snapshot.turn, 31);
 
   const next = controller.nextLevel();
@@ -175,7 +178,7 @@ test('controllerToPresentationState includes multi-plate gates, switches, and vi
   assert.equal(snapshot.levelIndex, 3);
   assert.equal(snapshot.levelId, 'echo-choir');
   assert.equal(snapshot.levelName, 'The Echo Choir');
-  assert.equal(snapshot.levelSubtitle, 'Level 4');
+  assert.equal(snapshot.levelSubtitle, 'Level 16');
   assert.equal(snapshot.gridWidth, 12);
   assert.equal(snapshot.gridHeight, 3);
   assert.equal(snapshot.gates[0].open, false);
@@ -186,7 +189,7 @@ test('controllerToPresentationState includes multi-plate gates, switches, and vi
   snapshot = controllerToPresentationState(controller);
   assert.equal(snapshot.screen, 'levelComplete');
   assert.equal(snapshot.turn, 14);
-  assert.equal(snapshot.treeTier, 3);
+  assert.equal(snapshot.treeTier, 1);
   assert.equal(snapshot.gates[0].open, true);
 
   const complete = controller.nextLevel();
@@ -194,4 +197,24 @@ test('controllerToPresentationState includes multi-plate gates, switches, and vi
   snapshot = controllerToPresentationState(controller);
   assert.equal(snapshot.screen, 'victory');
   assert.equal(snapshot.treeTier, 3);
+});
+
+test('computeBoardLayout keeps the entire board outside HUD and Santa dialogue insets', () => {
+  const cases = [
+    { name: 'desktop-side-rail-1920', vw: 1920, vh: 1080, gw: 15, gh: 11, insets: { top: 104, right: 320, bottom: 86, left: 0 } },
+    { name: 'laptop-side-rail-1280', vw: 1280, vh: 720, gw: 15, gh: 11, insets: { top: 104, right: 320, bottom: 82, left: 0 } },
+    { name: 'tablet-bottom-rail-1024', vw: 1024, vh: 768, gw: 15, gh: 11, insets: { top: 100, right: 0, bottom: 240, left: 0 } },
+    { name: 'tablet-portrait-768', vw: 768, vh: 1024, gw: 13, gh: 9, insets: { top: 100, right: 0, bottom: 260, left: 0 } },
+    { name: 'mobile-bottom-rail-390', vw: 390, vh: 844, gw: 15, gh: 11, insets: { top: 96, right: 0, bottom: 320, left: 0 } },
+    { name: 'echo-choir-wide-1280', vw: 1280, vh: 720, gw: 12, gh: 3, insets: { top: 104, right: 320, bottom: 130, left: 0 } },
+  ];
+
+  for (const c of cases) {
+    const layout = computeBoardLayout(c.vw, c.vh, c.gw, c.gh, c.insets);
+    assert.ok(layout.offsetY >= c.insets.top, `${c.name}: board top overlaps top HUD`);
+    assert.ok(layout.offsetY + layout.boardH <= c.vh - c.insets.bottom, `${c.name}: board bottom overlaps bottom dock/dialogue`);
+    assert.ok(layout.offsetX >= c.insets.left, `${c.name}: board left overlaps left inset`);
+    assert.ok(layout.offsetX + layout.boardW <= c.vw - c.insets.right, `${c.name}: board right overlaps side Santa panel`);
+    assert.ok(layout.tileSize >= 16, `${c.name}: tiles must remain readable`);
+  }
 });
