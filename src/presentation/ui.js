@@ -66,6 +66,15 @@ export function computeUnlockedLevelIds(levels = [], completedIds = [], extraUnl
 }
 
 /**
+ * Returns true when every level in the campaign is marked complete.
+ */
+export function isCampaignComplete(levels = [], savedProgress = null) {
+  if (!Array.isArray(levels) || levels.length === 0 || !savedProgress) return false;
+  const completed = new Set(Array.isArray(savedProgress.completedLevels) ? savedProgress.completedLevels : []);
+  return levels.every((lvl) => lvl?.id && completed.has(lvl.id));
+}
+
+/**
  * Resolve the level the Dashboard Continue button should resume.
  *
  * The saved `levelIndex` is restored when it still points at an incomplete
@@ -73,9 +82,12 @@ export function computeUnlockedLevelIds(levels = [], completedIds = [], extraUnl
  * level is already complete (for example after refreshing from the
  * level-complete screen without advancing), Continue moves on to the next
  * unlocked incomplete level instead of replaying a finished room.
+ * When every level is complete there is nothing to resume, so -1 is returned
+ * and the dashboard shows the campaign-completed state instead of Continue.
  */
 export function resolveContinueLevelIndex(levels = [], savedProgress = null) {
   if (!Array.isArray(levels) || levels.length === 0 || !savedProgress) return 0;
+  if (isCampaignComplete(levels, savedProgress)) return -1;
   const savedIndex = Number.isInteger(savedProgress.levelIndex) ? savedProgress.levelIndex : 0;
   const target = savedIndex >= 0 && savedIndex < levels.length ? savedIndex : 0;
   const completed = new Set(Array.isArray(savedProgress.completedLevels) ? savedProgress.completedLevels : []);
@@ -1671,19 +1683,36 @@ export function createGameUI(root, options = {}) {
   }
 
   function buildPlayChoiceOverlay() {
-    const lvlNum = Math.min(levels.length || 4, getContinueLevelIndex() + 1);
+    const campaignComplete = isCampaignComplete(levels, savedProgress);
+    const lvlNum = campaignComplete
+      ? levels.length
+      : Math.min(levels.length || 4, getContinueLevelIndex() + 1);
     const savedName = savedProgress?.levelName || levels[savedProgress?.levelIndex ?? 0]?.name || `Level ${lvlNum}`;
     return `
       <div class="eoc-backdrop" data-action="close-modal">
         <div class="eoc-dialog eoc-dialog-celebrate" role="dialog" aria-modal="true" aria-labelledby="eoc-choice-heading">
-          <p class="eoc-kicker">Saved Progress Found</p>
-          <h2 id="eoc-choice-heading">Welcome Back!</h2>
-          <p class="eoc-dialog-copy">You were at Level ${lvlNum}: ${escapeHtml(savedName)}. Would you like to continue or start fresh?</p>
-          <div class="eoc-menu-stack">
-            <button type="button" class="eoc-btn eoc-btn-primary" data-action="continue-game">Continue Level ${lvlNum}</button>
-            <button type="button" class="eoc-btn eoc-btn-ghost" data-action="ask-restart-game">Start Fresh</button>
-            <button type="button" class="eoc-btn eoc-btn-ghost" data-action="close-modal">Go Back</button>
-          </div>
+          ${campaignComplete
+            ? `
+              <p class="eoc-kicker">Campaign Complete</p>
+              <h2 id="eoc-choice-heading">Every Light Shines</h2>
+              <p class="eoc-dialog-copy">All ${levels.length} levels are complete. Would you like to see the ending again, start fresh, or select a level?</p>
+              <div class="eoc-menu-stack">
+                <button type="button" class="eoc-btn eoc-btn-primary" data-action="view-ending">See Campaign Ending Again</button>
+                <button type="button" class="eoc-btn eoc-btn-ghost" data-action="ask-restart-game">Start Fresh</button>
+                <button type="button" class="eoc-btn eoc-btn-ghost" data-action="open-levels">Select Level</button>
+                <button type="button" class="eoc-btn eoc-btn-ghost" data-action="close-modal">Go Back</button>
+              </div>
+            `
+            : `
+              <p class="eoc-kicker">Saved Progress Found</p>
+              <h2 id="eoc-choice-heading">Welcome Back!</h2>
+              <p class="eoc-dialog-copy">You were at Level ${lvlNum}: ${escapeHtml(savedName)}. Would you like to continue or start fresh?</p>
+              <div class="eoc-menu-stack">
+                <button type="button" class="eoc-btn eoc-btn-primary" data-action="continue-game">Continue Level ${lvlNum}</button>
+                <button type="button" class="eoc-btn eoc-btn-ghost" data-action="ask-restart-game">Start Fresh</button>
+                <button type="button" class="eoc-btn eoc-btn-ghost" data-action="close-modal">Go Back</button>
+              </div>
+            `}
         </div>
       </div>
     `;
@@ -1745,7 +1774,8 @@ export function createGameUI(root, options = {}) {
     }
 
     const hasSave = Boolean(savedProgress);
-    const savedLvlNum = hasSave
+    const campaignComplete = hasSave && isCampaignComplete(levels, savedProgress);
+    const savedLvlNum = hasSave && !campaignComplete
       ? Math.max(1, Math.min(levels.length || 4, getContinueLevelIndex() + 1))
       : 1;
     const defaultTitleStory = santa.getFallbackDialogue?.({ type: 'title' })
@@ -1812,7 +1842,20 @@ export function createGameUI(root, options = {}) {
           </div>
 
           <div class="eoc-dash-buttons">
-            ${hasSave
+            ${campaignComplete
+              ? `
+                <div class="eoc-dash-campaign-status" role="status" aria-label="Campaign complete">
+                  <p class="eoc-eyebrow">Campaign Complete</p>
+                  <p class="eoc-dash-subtitle">All ${levels.length} levels are lit. The Great Everlight shines again.</p>
+                </div>
+                <button type="button" class="eoc-btn eoc-btn-primary eoc-dash-play" data-action="view-ending">
+                  See Campaign Ending Again
+                </button>
+                <button type="button" class="eoc-btn eoc-btn-gold-outline" data-action="ask-restart-game">
+                  New Game
+                </button>
+              `
+              : hasSave
               ? `
                 <button type="button" class="eoc-btn eoc-btn-primary eoc-dash-play" data-action="continue-game">
                   Continue — Level ${savedLvlNum}
@@ -2445,6 +2488,8 @@ export function createGameUI(root, options = {}) {
       html = buildConfirmRestartOverlay();
     } else if (modalView === 'playChoice') {
       html = buildPlayChoiceOverlay();
+    } else if (modalView === 'campaignEnding') {
+      html = buildVictoryOverlay();
     } else if (state.screen === 'title') {
       html = buildTitleOverlay();
     } else if (state.screen === 'paused') {
@@ -3058,8 +3103,13 @@ export function createGameUI(root, options = {}) {
           callbacks.onPlay();
         }
         break;
+      case 'view-ending':
+        modalView = 'campaignEnding';
+        renderHud();
+        renderOverlay();
+        break;
       case 'continue-game':
-        if (!savedProgress) return;
+        if (!savedProgress || isCampaignComplete(levels, savedProgress)) return;
         cancelPendingDashboardSpeech();
         setSantaPose('happy', 1800);
         applySantaAvatarPose('happy');

@@ -5,7 +5,7 @@ import { CAMPAIGN_MANIFEST, CHAPTERS, LEVELS, RAW_LEVELS } from '../src/game/lev
 import { GameController, PHASES } from '../src/game/gameController.js';
 import { createAttempt, step } from '../src/game/simulation.js';
 import { ACTIONS } from '../src/game/actions.js';
-import { computeUnlockedLevelIds, migrateSavedProgress, resolveContinueLevelIndex } from '../src/presentation/ui.js';
+import { computeUnlockedLevelIds, migrateSavedProgress, resolveContinueLevelIndex, isCampaignComplete } from '../src/presentation/ui.js';
 
 function isSoloSolvable(level) {
   const start = createAttempt(level, 0);
@@ -176,4 +176,73 @@ test('resolveContinueLevelIndex restores an unlocked selected level that is stil
 test('resolveContinueLevelIndex falls back to level one when there is no saved progress', () => {
   assert.equal(resolveContinueLevelIndex(LEVELS, null), 0);
   assert.equal(resolveContinueLevelIndex(LEVELS, undefined), 0);
+});
+
+function allCompletedProgress(levelIndex = LEVELS.length - 1) {
+  return {
+    version: 2,
+    levelId: LEVELS[levelIndex].id,
+    levelIndex,
+    completedLevels: LEVELS.map((l) => l.id),
+    unlockedLevelIds: LEVELS.map((l) => l.id),
+    bestTurns: Object.fromEntries(LEVELS.map((l) => [l.id, 20])),
+    turn: 1,
+  };
+}
+
+test('fresh player is not campaign complete and Continue falls back to level one', () => {
+  assert.equal(isCampaignComplete(LEVELS, null), false);
+  assert.equal(isCampaignComplete(LEVELS, undefined), false);
+  assert.equal(isCampaignComplete(LEVELS, { levelIndex: 0, completedLevels: [] }), false);
+});
+
+test('completing Level 1 is not campaign complete and Continue targets Level 2', () => {
+  const save = {
+    levelIndex: 0,
+    completedLevels: ['first-echo'],
+    unlockedLevelIds: ['first-echo', 'frosty-detour'],
+  };
+  assert.equal(isCampaignComplete(LEVELS, save), false);
+  assert.equal(resolveContinueLevelIndex(LEVELS, save), 1);
+});
+
+test('completing Level 1-5 is not campaign complete and Continue targets Level 6', () => {
+  const save = {
+    levelIndex: 4,
+    completedLevels: CHAPTERS[0].levelIds,
+    unlockedLevelIds: computeUnlockedLevelIds(LEVELS, CHAPTERS[0].levelIds, []),
+  };
+  assert.equal(isCampaignComplete(LEVELS, save), false);
+  assert.equal(resolveContinueLevelIndex(LEVELS, save), 5);
+});
+
+test('all 25 levels completed marks campaign complete and continues nowhere', () => {
+  const save = allCompletedProgress(LEVELS.length - 1);
+  assert.equal(isCampaignComplete(LEVELS, save), true);
+  assert.equal(resolveContinueLevelIndex(LEVELS, save), -1, 'no misleading Continue target when campaign complete');
+});
+
+test('all 25 levels completed persists after a browser refresh (serialized save)', () => {
+  const save = allCompletedProgress(LEVELS.length - 1);
+  const roundTripped = migrateSavedProgress(save, LEVELS);
+  assert.equal(roundTripped.completedLevels.length, LEVELS.length);
+  assert.equal(isCampaignComplete(LEVELS, roundTripped), true);
+  assert.equal(resolveContinueLevelIndex(LEVELS, roundTripped), -1);
+});
+
+test('campaign completion preserves completed records and best turns before New Game', () => {
+  const save = allCompletedProgress(LEVELS.length - 1);
+  assert.equal(isCampaignComplete(LEVELS, save), true);
+  assert.equal(save.completedLevels.length, LEVELS.length, 'completed records preserved');
+  assert.equal(Object.keys(save.bestTurns).length, LEVELS.length, 'best turns preserved');
+  assert.equal(resolveContinueLevelIndex(LEVELS, save), -1, 'Continue is not shown/misleading once complete');
+});
+
+test('replaying completed levels stays possible after campaign completion', () => {
+  const save = allCompletedProgress(LEVELS.length - 1);
+  const unlocked = computeUnlockedLevelIds(LEVELS, save.completedLevels, save.unlockedLevelIds);
+  assert.equal(unlocked.length, LEVELS.length, 'every completed level remains unlocked for replay');
+  for (const lvl of LEVELS) {
+    assert.ok(unlocked.includes(lvl.id), `${lvl.id} should remain replayable`);
+  }
 });
