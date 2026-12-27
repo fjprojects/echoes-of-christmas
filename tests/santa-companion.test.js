@@ -12,12 +12,14 @@ import {
 import {
   SANTA_SCRIPTS,
   SANTA_VOICE_FILES,
+  SANTA_VOICE_TEXTS,
   buildDialoguePayload,
   createSantaStoryteller,
   describeProvider,
   doesClipMatchText,
   getExpectedClipText,
   getFallbackDialogue,
+  normalizeDialogueForClipMatch,
   resolveAiEndpoint,
   resolveLevelKey,
   resolveVoiceEndpoint,
@@ -544,9 +546,11 @@ test('all 25 campaign levels + title have unique intros, registered Kokoro MP3s 
   assert.notEqual(SANTA_VOICE_FILES['title:intro'], SANTA_VOICE_FILES['greeting:ho-ho-ho']);
   assert.equal(fs.existsSync(path.join(audioDir, 'title-intro.mp3')), true, 'Missing title-intro.mp3');
   assert.ok(fs.statSync(path.join(audioDir, 'title-intro.mp3')).size > 10000);
+  assert.equal(SANTA_VOICE_TEXTS['title:intro'], SANTA_SCRIPTS.title.intro);
   assert.equal(getExpectedClipText('title:intro'), SANTA_SCRIPTS.title.intro);
   assert.equal(doesClipMatchText('title:intro', SANTA_SCRIPTS.title.intro), true);
   assert.equal(doesClipMatchText('title:intro', 'Ho ho ho!'), false);
+  assert.equal(normalizeDialogueForClipMatch('  A\u2019s   \u201ctest\u201d  '), 'A\'s "test"');
 
   const seenIntros = new Set();
   for (const level of CAMPAIGN_MANIFEST) {
@@ -560,6 +564,8 @@ test('all 25 campaign levels + title have unique intros, registered Kokoro MP3s 
     assert.ok(intro && intro.length > 20, `Missing intro for ${level.id}`);
     assert.equal(seenIntros.has(intro), false, `Duplicate intro text on ${level.id}`);
     seenIntros.add(intro);
+    assert.ok(SANTA_VOICE_TEXTS[clipKey], `Missing SANTA_VOICE_TEXTS entry for ${clipKey}`);
+    assert.equal(getExpectedClipText(clipKey), intro, `Expected clip text mismatch for ${clipKey}`);
     assert.equal(doesClipMatchText(clipKey, intro), true, `Expected clip text should match for ${clipKey}`);
     assert.equal(doesClipMatchText(clipKey, 'Custom live AI line that differs from recording.'), false);
   }
