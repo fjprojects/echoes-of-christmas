@@ -892,7 +892,7 @@ export function createGameUI(root, options = {}) {
     provider: 'script-fallback',
     isLiveAi: false,
     source: 'script',
-    label: 'Saved hint · not live AI',
+    label: 'Saved Hint',
   };
   let santaLineToken = 0;
   let santaHasSpokenTitle = false;
@@ -1198,7 +1198,10 @@ export function createGameUI(root, options = {}) {
     if (p === 'safety-guard') {
       return { provider: p, isLiveAi: false, source: 'script', label: 'Saved safety reply' };
     }
-    return { provider: p, isLiveAi: false, source: 'script', label: 'Saved hint · not live AI' };
+    if (p === 'recorded') {
+      return { provider: p, isLiveAi: false, source: 'recorded', label: 'Santa · Recorded Voice' };
+    }
+    return { provider: p, isLiveAi: false, source: 'script', label: 'Saved Hint' };
   }
 
   function renderSourceBadgeMarkup(meta, role) {

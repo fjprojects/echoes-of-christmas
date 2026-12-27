@@ -58,8 +58,13 @@ test('describeProvider labels live AI and saved replies honestly', () => {
     const saved = describeProvider(provider);
     assert.equal(saved.isLiveAi, false);
     assert.equal(saved.source, 'script');
-    assert.equal(saved.label, 'Saved hint \u00b7 not live AI');
+    assert.equal(saved.label, 'Saved Hint');
   }
+
+  const recorded = describeProvider('recorded');
+  assert.equal(recorded.isLiveAi, false);
+  assert.equal(recorded.source, 'recorded');
+  assert.equal(recorded.label, 'Santa · Recorded Voice');
 });
 
 test('resolveLevelKey accepts all 25 campaign rooms and falls back by index', () => {

@@ -271,10 +271,13 @@ export function describeProvider(provider) {
   if (normalized === 'groq' || normalized === 'openai') {
     return { isLiveAi: true, source: 'ai', label: `Live AI · ${normalized === 'groq' ? 'Groq' : 'OpenAI'}` };
   }
+  if (normalized === 'recorded') {
+    return { isLiveAi: false, source: 'recorded', label: 'Santa · Recorded Voice' };
+  }
   if (normalized === 'safety-guard') {
     return { isLiveAi: false, source: 'script', label: 'Saved safety reply' };
   }
-  return { isLiveAi: false, source: 'script', label: 'Saved hint · not live AI' };
+  return { isLiveAi: false, source: 'script', label: 'Saved Hint' };
 }
 
 export function buildDialoguePayload(context = {}) {
