@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -217,4 +219,11 @@ test('computeBoardLayout keeps the entire board outside HUD and Santa dialogue i
     assert.ok(layout.offsetX + layout.boardW <= c.vw - c.insets.right, `${c.name}: board right overlaps side Santa panel`);
     assert.ok(layout.tileSize >= 16, `${c.name}: tiles must remain readable`);
   }
+});
+
+test('cinematic landing artwork exists at public/images/christmas-landing.webp', () => {
+  const artworkPath = path.resolve(process.cwd(), 'public', 'images', 'christmas-landing.webp');
+  assert.equal(fs.existsSync(artworkPath), true, 'Missing public/images/christmas-landing.webp');
+  const stat = fs.statSync(artworkPath);
+  assert.ok(stat.size > 10000, 'Landing artwork should be a valid non-empty WebP image');
 });

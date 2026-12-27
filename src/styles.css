@@ -1335,6 +1335,169 @@ html[data-reduced-motion='true'] *::after {
   transition-duration: 0.01ms !important;
 }
 
+/* ---------- Cinematic Opening Landing Screen ---------- */
+.eoc-landing {
+  position: fixed;
+  inset: 0;
+  z-index: 25;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: center;
+  padding: clamp(28px, 6vh, 64px) 20px clamp(32px, 7vh, 72px);
+  overflow: hidden;
+  background: #040915;
+  pointer-events: auto;
+  opacity: 1;
+  transition: opacity 460ms ease, transform 520ms ease;
+}
+
+.eoc-landing.is-exiting {
+  opacity: 0;
+  transform: scale(1.04);
+  pointer-events: none;
+}
+
+.eoc-landing.is-exiting .eoc-landing-scrim {
+  background: rgba(3, 8, 20, 0.92);
+}
+
+.eoc-landing-bg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 45%;
+  transform-origin: center center;
+  animation: eoc-landing-zoom 24s ease-in-out infinite alternate;
+  pointer-events: none;
+  user-select: none;
+}
+
+@keyframes eoc-landing-zoom {
+  0% { transform: scale(1); }
+  100% { transform: scale(1.07); }
+}
+
+.eoc-landing-scrim {
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(180deg, rgba(3, 8, 20, 0.72) 0%, rgba(3, 8, 20, 0.22) 34%, rgba(3, 8, 20, 0.14) 64%, rgba(3, 8, 20, 0.78) 100%);
+  transition: background 460ms ease;
+  pointer-events: none;
+}
+
+.eoc-landing-snow {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.eoc-landing-flake {
+  position: absolute;
+  top: -12px;
+  left: calc((var(--i) * 5.7%) + 1%);
+  width: calc(3px + (var(--i) % 3) * 1.5px);
+  height: calc(3px + (var(--i) % 3) * 1.5px);
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(255, 250, 224, 0.95) 0%, rgba(255, 214, 128, 0.28) 65%, transparent 100%);
+  box-shadow: 0 0 8px rgba(255, 224, 148, 0.45);
+  opacity: 0.78;
+  animation: eoc-landing-fall calc(8s + (var(--i) % 5) * 2.2s) linear infinite;
+  animation-delay: calc((var(--i) % 7) * -1.4s);
+}
+
+@keyframes eoc-landing-fall {
+  0% {
+    transform: translate3d(0, -10vh, 0);
+    opacity: 0;
+  }
+  12% {
+    opacity: 0.85;
+  }
+  85% {
+    opacity: 0.8;
+  }
+  100% {
+    transform: translate3d(24px, 108vh, 0);
+    opacity: 0;
+  }
+}
+
+.eoc-landing-header,
+.eoc-landing-footer {
+  position: relative;
+  z-index: 2;
+  text-align: center;
+}
+
+.eoc-landing-header {
+  max-width: min(820px, 94vw);
+  margin-top: clamp(4px, 2vh, 22px);
+}
+
+.eoc-landing-eyebrow {
+  margin: 0 0 8px;
+  font-size: 0.76rem;
+  font-weight: 700;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+  color: rgba(255, 226, 152, 0.92);
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.75);
+}
+
+.eoc-landing-title {
+  margin: 0;
+  font-family: var(--eoc-font-display);
+  font-size: clamp(2.1rem, 5.4vw, 4.1rem);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  line-height: 1.08;
+  color: #fff8df;
+  background: linear-gradient(180deg, #fffdf4 0%, #ffe094 58%, #f1b94c 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  filter: drop-shadow(0 4px 20px rgba(0, 0, 0, 0.82)) drop-shadow(0 0 26px rgba(255, 212, 112, 0.35));
+}
+
+.eoc-landing-subtitle {
+  margin: 12px auto 0;
+  font-size: clamp(0.96rem, 1.8vw, 1.2rem);
+  color: rgba(242, 247, 255, 0.94);
+  text-shadow: 0 2px 14px rgba(0, 0, 0, 0.88);
+  letter-spacing: 0.02em;
+}
+
+.eoc-landing-footer {
+  margin-bottom: clamp(6px, 2vh, 20px);
+}
+
+.eoc-landing-enter {
+  padding: 15px 34px;
+  font-size: 1rem;
+  font-weight: 700;
+  letter-spacing: 0.10em;
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.62), 0 0 28px rgba(246, 201, 99, 0.45);
+}
+
+.eoc-dash-santa-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.eoc-dash-santa-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
 /* ---------- Christmas Village Home Dashboard ---------- */
 .eoc-dashboard {
   position: fixed;

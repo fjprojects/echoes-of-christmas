@@ -389,6 +389,10 @@ function isTutorialOpen() {
   );
 }
 
+function hasLandingOpen() {
+  return Boolean(uiRoot.querySelector('[data-role="landing-screen"]'));
+}
+
 function hasModalOpen() {
   return Boolean(
     uiRoot.querySelector(
@@ -449,6 +453,13 @@ function onKeyDown(event) {
 
   switch (controller.phase) {
     case PHASES.TITLE:
+      if (hasLandingOpen()) {
+        if (key === 'Enter' && !isButtonFocused()) {
+          event.preventDefault();
+          uiRoot.querySelector('[data-action="enter-adventure"]')?.click();
+        }
+        return;
+      }
       if (key === 'Enter' && !isButtonFocused()) {
         event.preventDefault();
         playFromStart();

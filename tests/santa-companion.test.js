@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -8,9 +10,13 @@ import {
   getLevelBrief,
 } from '../src/presentation/ui.js';
 import {
+  SANTA_SCRIPTS,
+  SANTA_VOICE_FILES,
   buildDialoguePayload,
   createSantaStoryteller,
   describeProvider,
+  doesClipMatchText,
+  getExpectedClipText,
   getFallbackDialogue,
   resolveAiEndpoint,
   resolveLevelKey,
@@ -20,7 +26,7 @@ import {
   createBackendClient,
   resolveApiBaseUrl,
 } from '../src/presentation/api.js';
-import { LEVEL_BY_ID } from '../src/game/campaignManifest.js';
+import { CAMPAIGN_MANIFEST, LEVEL_BY_ID } from '../src/game/campaignManifest.js';
 
 function jsonResponse(data, { ok = true, status = 200, headers = {} } = {}) {
   return {
@@ -529,4 +535,76 @@ test('santa storyteller reports provider/source for live AI and saved fallbacks,
   assert.match(fallback.getVoiceError(), /Voice skipped/);
   assert.match(fallback.getVoiceError(), /subtitles stay on screen/i);
   assert.equal(fallback.getVoiceProvider(), '');
+});
+
+test('all 25 campaign levels + title have unique intros, registered Kokoro MP3s on disk, and strict clip-text matching', () => {
+  const audioDir = path.resolve(process.cwd(), 'public', 'audio', 'santa');
+  assert.equal(SANTA_VOICE_FILES['title:intro'], 'title-intro.mp3');
+  assert.notEqual(SANTA_VOICE_FILES['title:intro'], SANTA_VOICE_FILES['greeting:ho-ho-ho']);
+  assert.equal(fs.existsSync(path.join(audioDir, 'title-intro.mp3')), true, 'Missing title-intro.mp3');
+  assert.ok(fs.statSync(path.join(audioDir, 'title-intro.mp3')).size > 10000);
+  assert.equal(getExpectedClipText('title:intro'), SANTA_SCRIPTS.title.intro);
+  assert.equal(doesClipMatchText('title:intro', SANTA_SCRIPTS.title.intro), true);
+  assert.equal(doesClipMatchText('title:intro', 'Ho ho ho!'), false);
+
+  const seenIntros = new Set();
+  for (const level of CAMPAIGN_MANIFEST) {
+    const clipKey = `intro:${level.id}`;
+    const expectedFile = `${level.id}-intro.mp3`;
+    assert.equal(SANTA_VOICE_FILES[clipKey], expectedFile, `Missing voice file mapping for ${clipKey}`);
+    const mp3Path = path.join(audioDir, expectedFile);
+    assert.equal(fs.existsSync(mp3Path), true, `Missing Kokoro MP3 on disk: ${expectedFile}`);
+    assert.ok(fs.statSync(mp3Path).size > 10000, `Empty/corrupt Kokoro MP3: ${expectedFile}`);
+    const intro = getFallbackDialogue({ levelId: level.id, type: 'intro' });
+    assert.ok(intro && intro.length > 20, `Missing intro for ${level.id}`);
+    assert.equal(seenIntros.has(intro), false, `Duplicate intro text on ${level.id}`);
+    seenIntros.add(intro);
+    assert.equal(doesClipMatchText(clipKey, intro), true, `Expected clip text should match for ${clipKey}`);
+    assert.equal(doesClipMatchText(clipKey, 'Custom live AI line that differs from recording.'), false);
+  }
+});
+
+test('santa.speak plays prerecorded clip only when text matches, never for mismatched live AI text', () => {
+  const prevAudio = globalThis.Audio;
+  const playedUrls = [];
+  class MockAudio {
+    constructor(src) {
+      this.src = src;
+      this.volume = 1;
+      this.preload = 'auto';
+      playedUrls.push(src);
+    }
+    play() { return Promise.resolve(); }
+    pause() {}
+    load() {}
+    removeAttribute() {}
+  }
+  globalThis.Audio = MockAudio;
+  try {
+    const santa = createSantaStoryteller({
+      voiceBaseUrl: './audio/santa/',
+      voiceMuted: false,
+      allowBrowserSpeech: false,
+    });
+
+    // 1. Title intro plays title-intro.mp3 (never ho-ho-ho.mp3)
+    santa.speak(SANTA_SCRIPTS.title.intro, 'title:intro', { force: true });
+    assert.equal(playedUrls.at(-1), './audio/santa/title-intro.mp3');
+    assert.equal(santa.getVoiceStatus(), 'recorded');
+
+    // 2. Exact level intro plays its registered MP3
+    santa.speak(SANTA_SCRIPTS['first-echo'].intro, 'intro:first-echo', { force: true });
+    assert.equal(playedUrls.at(-1), './audio/santa/first-echo-intro.mp3');
+    assert.equal(santa.getVoiceStatus(), 'recorded');
+
+    // 3. Mismatched live AI text for the same clipKey must NOT play the prerecorded MP3
+    const beforeCount = playedUrls.length;
+    santa.speak('Completely different live Groq response about snowflakes.', 'intro:first-echo', { force: true });
+    assert.equal(playedUrls.length, beforeCount, 'Mismatched dialogue must not play prerecorded MP3');
+    assert.equal(santa.getVoiceStatus(), 'text-only');
+
+    santa.destroy();
+  } finally {
+    globalThis.Audio = prevAudio;
+  }
 });

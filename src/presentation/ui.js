@@ -713,6 +713,9 @@ export function createGameUI(root, options = {}) {
   };
   let santaLineToken = 0;
   let santaHasSpokenTitle = false;
+  let landingVisible = options.skipLanding ? false : true;
+  let landingTransitioning = false;
+  let landingTransitionTimer = null;
   let isReturningVisitor = loadHasVisited() || Boolean(savedProgress);
   if (!isReturningVisitor) {
     saveHasVisited();
@@ -1385,6 +1388,15 @@ export function createGameUI(root, options = {}) {
       santaText = result.text;
       renderSantaCard();
       applySantaAvatarPose(getSantaPose());
+      if (state.screen === 'title' && !landingVisible) {
+        const dashNote = elOverlayHost.querySelector('[data-role="dash-santa-note-text"]');
+        if (dashNote) dashNote.textContent = result.text;
+        const dashSource = elOverlayHost.querySelector('[data-role="santa-dash-source"]');
+        if (dashSource) {
+          dashSource.textContent = santaCardMeta.label;
+          dashSource.setAttribute('data-source', santaCardMeta.source === 'ai' ? 'ai' : 'script');
+        }
+      }
       if (state.screen === 'levelComplete' || state.screen === 'victory') {
         updateInlineSantaDom(result);
       }
@@ -1644,14 +1656,70 @@ export function createGameUI(root, options = {}) {
     `;
   }
 
+  function triggerDashboardDialogue() {
+    if (state.screen !== 'title' || landingVisible || santaHasSpokenTitle) return;
+    santaHasSpokenTitle = true;
+    showSantaLine(
+      { type: 'title' },
+      { autoSpeak: true, pose: 'worried', poseDurationMs: 4200, mood: 'worried' },
+    );
+  }
+
+  function cancelPendingDashboardSpeech() {
+    santaLineToken += 1;
+    santa.stopSpeaking?.();
+    santaVisible = false;
+  }
+
+  function buildLandingOverlay() {
+    return `
+      <section class="eoc-landing ${landingTransitioning ? 'is-exiting' : ''}" data-role="landing-screen" aria-label="Echoes of Christmas opening screen">
+        <img
+          class="eoc-landing-bg"
+          src="./images/christmas-landing.webp"
+          alt=""
+          aria-hidden="true"
+          decoding="async"
+        />
+        <div class="eoc-landing-scrim" aria-hidden="true"></div>
+        <div class="eoc-landing-snow" aria-hidden="true">
+          ${Array.from({ length: 18 }, (_, i) => `<span class="eoc-landing-flake" style="--i:${i}"></span>`).join('')}
+        </div>
+
+        <div class="eoc-landing-header">
+          <p class="eoc-landing-eyebrow">Mistlewick Winter Adventure</p>
+          <h1 class="eoc-landing-title">ECHOES OF CHRISTMAS</h1>
+          <p class="eoc-landing-subtitle">Every echo tells a Christmas story.</p>
+        </div>
+
+        <div class="eoc-landing-footer">
+          <button
+            type="button"
+            class="eoc-btn eoc-btn-primary eoc-landing-enter"
+            data-action="enter-adventure"
+          >
+            ENTER THE ADVENTURE
+          </button>
+        </div>
+      </section>
+    `;
+  }
+
   function buildTitleOverlay() {
+    if (landingVisible) {
+      hideWelcomeBubbleImmediately();
+      return buildLandingOverlay();
+    }
+
     const hasSave = Boolean(savedProgress);
     const savedLvlNum = hasSave
       ? Math.max(1, Math.min(levels.length || 4, (savedProgress.levelIndex ?? 0) + 1))
       : 1;
-    const greeting = isReturningVisitor
-      ? 'Welcome back! Mistlewick’s Great Everlight is still dark — your echoes can help light it again.'
-      : 'Mistlewick’s Great Everlight went dark tonight. Only your glowing echoes can help me light it again.';
+    const defaultTitleStory = santa.getFallbackDialogue?.({ type: 'title' })
+      || 'Ho ho — oh dear! Mistlewick’s Great Everlight went dark tonight, and the whole village is cold. Only your glowing echoes can help me light it again. Ready to lend a hand?';
+    const greeting = (santaText && santa.getCurrentClipKey?.() === 'title:intro')
+      ? santaText
+      : defaultTitleStory;
     const bubbleText = isReturningVisitor
       ? 'Ho ho ho! Welcome back! Let’s relight the Great Everlight.'
       : 'Ho ho ho! The Great Everlight went dark. Let’s relight it together!';
@@ -1699,7 +1767,15 @@ export function createGameUI(root, options = {}) {
 
           <div class="eoc-dash-santa-note" aria-label="Message from Santa">
             <div class="eoc-santa-avatar pose-idle">${ICONS.santa}</div>
-            <p>${escapeHtml(greeting)}</p>
+            <div class="eoc-dash-santa-copy">
+              <p data-role="dash-santa-note-text">${escapeHtml(greeting)}</p>
+              <div class="eoc-dash-santa-controls">
+                ${renderSourceBadgeMarkup(santaCardMeta, 'santa-dash-source')}
+                ${renderVoiceStatusMarkup('santa-dash-voice-status')}
+                <button type="button" class="eoc-santa-btn" data-action="santa-replay">Replay</button>
+                <button type="button" class="eoc-santa-btn" data-action="santa-skip">Skip</button>
+              </div>
+            </div>
           </div>
 
           <div class="eoc-dash-buttons">
@@ -2585,12 +2661,13 @@ export function createGameUI(root, options = {}) {
     const enteringLevel = state.screen === 'playing'
       && (prevScreen !== 'playing' || lastSantaLevelIntro !== state.levelIndex);
     if (state.screen === 'title') {
-      if (!santaHasSpokenTitle) {
-        santaHasSpokenTitle = true;
-        // Keep the landing page welcome bubble independent from story dialogue.
-        santaVisible = false;
+      if (!landingVisible) {
+        triggerDashboardDialogue();
       }
     } else if (enteringLevel) {
+      santaHasSpokenTitle = false;
+      landingVisible = false;
+      landingTransitioning = false;
       hideWelcomeBubbleImmediately();
       lastSantaLevelIntro = state.levelIndex;
       showSantaLine(
@@ -2598,6 +2675,7 @@ export function createGameUI(root, options = {}) {
         { autoSpeak: true, pose: 'pointing', poseDurationMs: 3800 },
       );
     } else if (state.screen === 'levelComplete' && prevScreen !== 'levelComplete') {
+      santaHasSpokenTitle = false;
       const isMelodyDone = nextMelody.length > 0 || state.levelId === 'echo-choir';
       showSantaLine(
         { type: 'victory' },
@@ -2862,6 +2940,7 @@ export function createGameUI(root, options = {}) {
       modalView = null;
       lastModalView = null;
       clearCopyFeedback();
+      cancelPendingDashboardSpeech();
       callbacks.onUiSound('uiClick');
       renderHud();
       renderOverlay();
@@ -2916,12 +2995,29 @@ export function createGameUI(root, options = {}) {
     callbacks.onUiSound('uiClick');
 
     switch (action) {
+      case 'enter-adventure':
+        if (landingTransitioning) return;
+        getActiveAudio()?.unlock?.();
+        getActiveAudio()?.startAmbient?.();
+        landingTransitioning = true;
+        renderOverlay();
+        if (landingTransitionTimer) window.clearTimeout(landingTransitionTimer);
+        landingTransitionTimer = window.setTimeout(() => {
+          landingTransitionTimer = null;
+          landingVisible = false;
+          landingTransitioning = false;
+          santaHasSpokenTitle = false;
+          renderOverlay();
+          triggerDashboardDialogue();
+        }, reducedMotion ? 20 : 460);
+        break;
       case 'play-dashboard':
         if (savedProgress) {
           modalView = 'playChoice';
           renderHud();
           renderOverlay();
         } else {
+          cancelPendingDashboardSpeech();
           setSantaPose('happy', 1800);
           applySantaAvatarPose('happy');
           modalView = null;
@@ -2931,6 +3027,7 @@ export function createGameUI(root, options = {}) {
         break;
       case 'continue-game':
         if (!savedProgress) return;
+        cancelPendingDashboardSpeech();
         setSantaPose('happy', 1800);
         applySantaAvatarPose('happy');
         modalView = null;
@@ -2953,8 +3050,7 @@ export function createGameUI(root, options = {}) {
         santaChatMessages = [];
         santaChatPending = false;
         santaSuggestedMode = null;
-        santaLineToken += 1;
-        santaVisible = false;
+        cancelPendingDashboardSpeech();
         santaText = '';
         setSantaPose('happy', 1800);
         applySantaAvatarPose('happy');
@@ -2969,6 +3065,7 @@ export function createGameUI(root, options = {}) {
         break;
       case 'play':
         getActiveAudio()?.unlock?.();
+        cancelPendingDashboardSpeech();
         setSantaPose('happy', 1800);
         applySantaAvatarPose('happy');
         modalView = null;
@@ -3172,6 +3269,9 @@ export function createGameUI(root, options = {}) {
         break;
       case 'title':
         modalView = null;
+        landingVisible = false;
+        landingTransitioning = false;
+        santaHasSpokenTitle = false;
         lastSantaLevelIntro = -1;
         santaLineToken += 1;
         santa.stopSpeaking?.();
@@ -3329,6 +3429,10 @@ export function createGameUI(root, options = {}) {
         if (typeof window.cancelAnimationFrame === 'function') window.cancelAnimationFrame(layoutRafId);
         else window.clearTimeout(layoutRafId);
         layoutRafId = 0;
+      }
+      if (landingTransitionTimer) {
+        window.clearTimeout(landingTransitionTimer);
+        landingTransitionTimer = null;
       }
       autoAnimateControllers = [];
       root.innerHTML = '';

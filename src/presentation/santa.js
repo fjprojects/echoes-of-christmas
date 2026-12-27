@@ -184,22 +184,38 @@ export const SANTA_VOICE_FILES = Object.freeze({
   'greeting:ho-ho-ho': 'ho-ho-ho.mp3',
   'title:intro': 'title-intro.mp3',
   'intro:first-echo': 'first-echo-intro.mp3',
+  'intro:frosty-detour': 'frosty-detour-intro.mp3',
+  'intro:patient-step': 'patient-step-intro.mp3',
+  'intro:cottage-loop': 'cottage-loop-intro.mp3',
+  'intro:first-lantern': 'first-lantern-intro.mp3',
   'hint:first-echo': 'first-echo-hint.mp3',
   'encouragement:first-echo:progressEcho': 'first-echo-progress-echo.mp3',
   'encouragement:first-echo:progressGate': 'first-echo-progress-gate.mp3',
   'victory:first-echo': 'first-echo-victory.mp3',
   'intro:two-hands': 'two-hands-intro.mp3',
+  'intro:twin-alcoves': 'twin-alcoves-intro.mp3',
+  'intro:split-bridge': 'split-bridge-intro.mp3',
+  'intro:north-gate-relay': 'north-gate-relay-intro.mp3',
+  'intro:courtyard-wait': 'courtyard-wait-intro.mp3',
   'hint:two-hands': 'two-hands-hint.mp3',
   'encouragement:two-hands:progressEcho': 'two-hands-progress-echo.mp3',
   'encouragement:two-hands:progressGate': 'two-hands-progress-gate.mp3',
   'victory:two-hands': 'two-hands-victory.mp3',
   'intro:lantern-grove': 'lantern-grove-intro.mp3',
+  'intro:lantern-pass': 'lantern-pass-intro.mp3',
+  'intro:three-pines': 'three-pines-intro.mp3',
+  'intro:frost-relay': 'frost-relay-intro.mp3',
+  'intro:ember-keeper': 'ember-keeper-intro.mp3',
   'hint:lantern-grove': 'lantern-grove-hint.mp3',
   'encouragement:lantern-grove:progressEcho': 'lantern-grove-progress-echo.mp3',
   'encouragement:lantern-grove:progressLantern': 'lantern-grove-progress-lantern.mp3',
   'encouragement:lantern-grove:progressGate': 'lantern-grove-progress-gate.mp3',
   'victory:lantern-grove': 'lantern-grove-victory.mp3',
   'intro:echo-choir': 'echo-choir-intro.mp3',
+  'intro:reverse-hymn': 'reverse-hymn-intro.mp3',
+  'intro:bell-courtyard': 'bell-courtyard-intro.mp3',
+  'intro:silent-choir': 'silent-choir-intro.mp3',
+  'intro:duet-in-f': 'duet-in-f-intro.mp3',
   'hint:echo-choir': 'echo-choir-hint.mp3',
   'encouragement:echo-choir:progressEcho': 'echo-choir-progress-echo.mp3',
   'encouragement:echo-choir:progressMelody1': 'echo-choir-note-c.mp3',
@@ -212,8 +228,48 @@ export const SANTA_VOICE_FILES = Object.freeze({
   'encouragement:echo-choir:progressBlocked': 'echo-choir-blocked.mp3',
   'encouragement:echo-choir:progressGate': 'echo-choir-gate.mp3',
   'victory:echo-choir': 'echo-choir-victory.mp3',
+  'intro:everlight-arch': 'everlight-arch-intro.mp3',
+  'intro:frost-symphony': 'frost-symphony-intro.mp3',
+  'intro:triple-chime': 'triple-chime-intro.mp3',
+  'intro:midnight-procession': 'midnight-procession-intro.mp3',
+  'intro:great-everlight': 'great-everlight-intro.mp3',
   'campaignVictory:victory': 'campaign-victory.mp3',
 });
+
+export function normalizeDialogueForClipMatch(text) {
+  return String(text ?? '')
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/[\u201C\u201D]/g, '"')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Return the exact canonical script line that corresponds to a prerecorded `clipKey`.
+ * Used to ensure a prerecorded Kokoro MP3 is NEVER played if live AI (or any
+ * other source) produced different spoken words.
+ */
+export function getExpectedClipText(clipKey) {
+  if (!clipKey || typeof clipKey !== 'string') return '';
+  if (clipKey === 'greeting:ho-ho-ho') return 'Ho ho ho!';
+  if (clipKey === 'title:intro') return SANTA_SCRIPTS.title.intro;
+  if (clipKey === 'campaignVictory:victory') return SANTA_SCRIPTS.victory.victory;
+
+  const parts = clipKey.split(':');
+  const [type, key, progressTag] = parts;
+  if (!type || !key) return '';
+  return getFallbackDialogue({
+    levelId: key,
+    type,
+    progressTag: progressTag || '',
+  });
+}
+
+export function doesClipMatchText(clipKey, displayedText) {
+  const expected = normalizeDialogueForClipMatch(getExpectedClipText(clipKey));
+  const actual = normalizeDialogueForClipMatch(displayedText);
+  return Boolean(expected && actual && expected === actual);
+}
 
 const LEVEL_ORDER = CAMPAIGN_MANIFEST.map((lvl) => lvl.id);
 
@@ -782,7 +838,10 @@ export function createSantaStoryteller(options = {}) {
     const token = speechToken;
 
     const fileName = voiceManifest?.[clipKey];
-    if (fileName && hasHtmlAudio() && !missingClipKeys.has(clipKey)) {
+    const clipMatchesText = Boolean(fileName) && (
+      speakOptions?.skipTextMatchCheck === true || doesClipMatchText(clipKey, line)
+    );
+    if (fileName && clipMatchesText && hasHtmlAudio() && !missingClipKeys.has(clipKey)) {
       let fallbackAttempted = false;
       const handleAudioFailure = (err) => {
         if (token !== speechToken || destroyed || fallbackAttempted) return;
