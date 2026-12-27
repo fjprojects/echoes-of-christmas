@@ -10,7 +10,12 @@
 
 import { getActiveAudio } from './audio.js';
 import { createBackendClient } from './api.js';
-import { createSantaStoryteller, describeProvider, getSantaPose, setSantaPose } from './santa.js';
+import {
+  createSantaStoryteller,
+  describeProvider,
+  getSantaPose,
+  setSantaPose,
+} from './santa.js';
 import {
   BUILD_ID,
   PROTOTYPE_ID,
@@ -42,6 +47,28 @@ function saveHasVisited() {
 }
 
 const LEGACY_FOUR_LEVEL_IDS = ['first-echo', 'two-hands', 'lantern-grove', 'echo-choir'];
+
+/**
+ * Decides which opening Santa line the current screen transition needs.
+ * Title dialogue fires once per dashboard entry; level intros fire once per
+ * level entry and never repeat on a plain UI rerender.
+ */
+export function getSantaOpeningCue({
+  screen,
+  prevScreen,
+  levelIndex,
+  spokenTitle = false,
+  lastIntroLevel = -1,
+} = {}) {
+  if (screen === 'title') return spokenTitle ? null : 'title';
+  if (screen === 'playing') {
+    const resumedFromPause = prevScreen === 'paused' && lastIntroLevel === levelIndex;
+    if (!resumedFromPause && (prevScreen !== 'playing' || lastIntroLevel !== levelIndex)) {
+      return 'intro';
+    }
+  }
+  return null;
+}
 
 export function computeUnlockedLevelIds(levels = [], completedIds = [], extraUnlockedIds = []) {
   const completed = new Set(completedIds.filter((id) => typeof id === 'string'));
@@ -109,6 +136,98 @@ export function resolveContinueLevelIndex(levels = [], savedProgress = null) {
   return target;
 }
 
+export const PYRAMID_ROW_COUNTS = Object.freeze([1, 3, 5, 7, 9]);
+
+/**
+ * Deterministic 3-star performance rating from actual turns and level parTurns.
+ * - <= ceil(parTurns)        -> 3 stars
+ * - <= ceil(parTurns * 1.5)  -> 2 stars
+ * - > 150% of parTurns       -> 1 star
+ * - Incomplete / invalid     -> 0 stars
+ */
+export function calculateStars(turns, parTurns) {
+  const t = Number(turns);
+  const par = Number(parTurns);
+  if (!Number.isFinite(t) || t <= 0 || !Number.isFinite(par) || par <= 0) return 0;
+  if (t <= Math.ceil(par)) return 3;
+  if (t <= Math.ceil(par * 1.5)) return 2;
+  return 1;
+}
+
+export function buildPyramidRows(levels = []) {
+  const rows = [];
+  let cursor = 0;
+  for (const count of PYRAMID_ROW_COUNTS) {
+    const slice = [];
+    for (let i = 0; i < count && cursor < levels.length; i += 1, cursor += 1) {
+      slice.push({ lvl: levels[cursor], idx: cursor });
+    }
+    if (slice.length > 0) rows.push(slice);
+  }
+  while (cursor < levels.length) {
+    const extra = [];
+    for (let i = 0; i < 9 && cursor < levels.length; i += 1, cursor += 1) {
+      extra.push({ lvl: levels[cursor], idx: cursor });
+    }
+    rows.push(extra);
+  }
+  return rows;
+}
+
+export function getCampaignSummary(levels = [], savedProgress = null, chapters = []) {
+  const completedSet = new Set(Array.isArray(savedProgress?.completedLevels) ? savedProgress.completedLevels : []);
+  const bestStars = savedProgress?.bestStars && typeof savedProgress.bestStars === 'object'
+    ? savedProgress.bestStars
+    : {};
+  const bestTurns = savedProgress?.bestTurns && typeof savedProgress.bestTurns === 'object'
+    ? savedProgress.bestTurns
+    : {};
+
+  let completedCount = 0;
+  let totalStars = 0;
+  const maxStars = levels.length * 3;
+
+  for (let i = 0; i < levels.length; i += 1) {
+    const lvl = levels[i];
+    if (!lvl?.id) continue;
+    const isDone = completedSet.has(lvl.id) || completedSet.has(i);
+    if (isDone) completedCount += 1;
+    const recorded = Number(bestStars[lvl.id]);
+    const computed = isDone && Number.isFinite(bestTurns[lvl.id])
+      ? calculateStars(bestTurns[lvl.id], lvl.parTurns)
+      : 0;
+    const stars = isDone ? Math.max(1, Number.isFinite(recorded) ? recorded : 0, computed) : 0;
+    totalStars += Math.min(3, stars);
+  }
+
+  let highestAchievement = 'Journey Begun';
+  if (completedCount === 0) {
+    highestAchievement = 'Not Started';
+  } else if (completedCount === levels.length && totalStars === maxStars && maxStars > 0) {
+    highestAchievement = `Perfect ${totalStars}/${maxStars} Stars`;
+  } else if (completedCount === levels.length && levels.length > 0) {
+    highestAchievement = 'Great Everlight Restored';
+  } else {
+    const completedChapters = (chapters || []).filter((ch) =>
+      Array.isArray(ch.levelIds) && ch.levelIds.length > 0 && ch.levelIds.every((id) => completedSet.has(id)),
+    );
+    if (completedChapters.length > 0) {
+      const top = completedChapters[completedChapters.length - 1];
+      highestAchievement = top.reward || `Chapter ${top.number} Complete`;
+    } else {
+      highestAchievement = `${completedCount} ${completedCount === 1 ? 'Level' : 'Levels'} Lit`;
+    }
+  }
+
+  return {
+    completedCount,
+    totalLevels: levels.length,
+    totalStars,
+    maxStars,
+    highestAchievement,
+  };
+}
+
 export function migrateSavedProgress(parsed, levels = []) {
   if (!parsed || typeof parsed !== 'object') return null;
 
@@ -155,6 +274,24 @@ export function migrateSavedProgress(parsed, levels = []) {
     }
   }
 
+  const bestStars = {};
+  if (parsed.bestStars && typeof parsed.bestStars === 'object') {
+    for (const [key, val] of Object.entries(parsed.bestStars)) {
+      const s = Number(val);
+      if (Number.isFinite(s) && s >= 1 && s <= 3) bestStars[key] = Math.round(s);
+    }
+  }
+  // Backfill bestStars from bestTurns for upgraded saves without losing higher stars.
+  for (const id of completedSet) {
+    const lvl = levels.find((item) => item.id === id);
+    const computed = Number.isFinite(bestTurns[id]) && lvl?.parTurns
+      ? calculateStars(bestTurns[id], lvl.parTurns)
+      : 0;
+    if (computed > (bestStars[id] ?? 0)) {
+      bestStars[id] = computed;
+    }
+  }
+
   const completedLevels = [...completedSet];
   const hasProgress = Boolean(
     parsed.hasProgress
@@ -185,6 +322,7 @@ export function migrateSavedProgress(parsed, levels = []) {
     completedLevels,
     unlockedLevelIds,
     bestTurns,
+    bestStars,
     turn: Number(parsed.turn ?? 0),
     echoCount: Number(parsed.echoCount ?? 0),
     levelName: (levels[resolvedIndex]?.name || (typeof parsed.levelName === 'string' ? parsed.levelName : '')),
@@ -769,6 +907,8 @@ export function createGameUI(root, options = {}) {
   let welcomeBubbleState = 'hidden'; // 'hidden' | 'showing' | 'fading'
   let welcomeFadeTimer = null;
   let welcomeHideTimer = null;
+  let welcomeBubbleShownAt = 0;
+  let welcomeBubbleMinShowMs = 3600;
   let santaChatOpen = false;
   let santaGuidanceMode = 'normal';
   let santaSuggestedMode = null;
@@ -1413,6 +1553,7 @@ export function createGameUI(root, options = {}) {
     poseDurationMs = 3600,
     force = false,
     mood = '',
+    scriptOnly = false,
   } = {}) {
     const token = ++santaLineToken;
     const fullContext = buildDialogueContext(context);
@@ -1451,21 +1592,25 @@ export function createGameUI(root, options = {}) {
       if (spoke || !autoSpeak || !result || result.skipped) return;
       spoke = true;
       if (muted || santa.isVoiceMuted()) return;
+      const isIntroRecording = result.type === 'title' || result.type === 'intro';
       santa.speak(result.text, result.clipKey, {
         force,
         mood: result.mood || mood || fallbackMood,
+        localOnly: isIntroRecording,
       });
     };
 
     Promise.resolve(santa.requestDialogue(fullContext, (result) => {
       // Show subtitles immediately (saved script first, then the live AI update).
-      // Voice waits for the final result so speech and subtitles never disagree.
+      // Script-only title/intro lines speak right away so the click that opened
+      // them still counts as the user gesture for browser autoplay rules.
       applyResult(result);
-    }, { force })).then((finalResult) => {
+      if (scriptOnly) speakOnce(result);
+    }, { force, scriptOnly })).then((finalResult) => {
       if (token !== santaLineToken) return;
       if (!finalResult || finalResult.skipped) return;
       applyResult(finalResult);
-      speakOnce(finalResult);
+      if (!scriptOnly) speakOnce(finalResult);
     });
   }
 
@@ -1530,6 +1675,7 @@ export function createGameUI(root, options = {}) {
   function hideWelcomeBubbleImmediately() {
     clearWelcomeBubbleTimers();
     welcomeBubbleState = 'hidden';
+    santa.stopSpeaking?.();
     const bubble = elOverlayHost.querySelector('[data-role="santa-welcome-bubble"]');
     if (bubble) {
       bubble.hidden = true;
@@ -1537,16 +1683,32 @@ export function createGameUI(root, options = {}) {
     }
   }
 
-  function startWelcomeBubbleOnce() {
-    if (welcomeBubbleDone || state.screen !== 'title' || modalView) return;
-    welcomeBubbleDone = true;
-    welcomeBubbleState = 'showing';
-
-    const showDurationMs = reducedMotion ? 3200 : 3600;
-    const fadeDurationMs = reducedMotion ? 50 : 560;
-    clearWelcomeBubbleTimers();
+  function scheduleWelcomeFadeCheck(delayMs = 0) {
+    if (welcomeFadeTimer) {
+      window.clearTimeout(welcomeFadeTimer);
+      welcomeFadeTimer = null;
+    }
+    if (welcomeBubbleState !== 'showing') return;
     welcomeFadeTimer = window.setTimeout(() => {
       welcomeFadeTimer = null;
+      if (welcomeBubbleState !== 'showing') return;
+      // Keep the subtitle bubble and its Replay/Skip controls visible while
+      // Santa's title line is playing or waiting for a valid user gesture.
+      const titleVoiceBusy = Boolean(
+        santa.isSpeaking?.()
+        || santa.hasPendingAutoSpeak?.()
+        || santa.getVoiceStatus?.() === 'loading',
+      );
+      if (titleVoiceBusy) {
+        scheduleWelcomeFadeCheck(200);
+        return;
+      }
+      const elapsed = Date.now() - welcomeBubbleShownAt;
+      const remaining = Math.max(0, welcomeBubbleMinShowMs - elapsed);
+      if (remaining > 0) {
+        scheduleWelcomeFadeCheck(remaining);
+        return;
+      }
       welcomeBubbleState = 'fading';
       const bubble = elOverlayHost.querySelector('[data-role="santa-welcome-bubble"]');
       if (bubble) {
@@ -1555,8 +1717,18 @@ export function createGameUI(root, options = {}) {
       welcomeHideTimer = window.setTimeout(() => {
         welcomeHideTimer = null;
         hideWelcomeBubbleImmediately();
-      }, fadeDurationMs);
-    }, showDurationMs);
+      }, reducedMotion ? 50 : 560);
+    }, Math.max(0, delayMs));
+  }
+
+  function startWelcomeBubbleOnce() {
+    if (welcomeBubbleDone || state.screen !== 'title' || modalView) return;
+    welcomeBubbleDone = true;
+    welcomeBubbleState = 'showing';
+    welcomeBubbleShownAt = Date.now();
+    welcomeBubbleMinShowMs = reducedMotion ? 3200 : 3600;
+    clearWelcomeBubbleTimers();
+    scheduleWelcomeFadeCheck(welcomeBubbleMinShowMs);
   }
 
   function buildAudioSettingsOverlay() {
@@ -1778,14 +1950,10 @@ export function createGameUI(root, options = {}) {
     const savedLvlNum = hasSave && !campaignComplete
       ? Math.max(1, Math.min(levels.length || 4, getContinueLevelIndex() + 1))
       : 1;
-    const defaultTitleStory = santa.getFallbackDialogue?.({ type: 'title' })
-      || 'Ho ho — oh dear! Mistlewick’s Great Everlight went dark tonight, and the whole village is cold. Only your glowing echoes can help me light it again. Ready to lend a hand?';
-    const greeting = (santaText && santa.getCurrentClipKey?.() === 'title:intro')
-      ? santaText
-      : defaultTitleStory;
-    const bubbleText = isReturningVisitor
-      ? 'Ho ho ho! Welcome back! Let’s relight the Great Everlight.'
-      : 'Ho ho ho! The Great Everlight went dark. Let’s relight it together!';
+const greeting = isReturningVisitor
+      ? 'Welcome back! Mistlewick’s Great Everlight is still dark — your echoes can help light it again.'
+      : 'Mistlewick’s Great Everlight went dark tonight. Only your glowing echoes can help me light it again.';
+    const bubbleText = santa.getFallbackDialogue({ type: 'title' }) || greeting;
     const musicOn = !muted && !musicMuted;
 
     if (!modalView) {
@@ -1820,6 +1988,10 @@ export function createGameUI(root, options = {}) {
         <div class="${bubbleClasses}" data-role="santa-welcome-bubble" role="status" aria-live="polite" ${bubbleVisible ? '' : 'hidden'}>
           <span class="eoc-welcome-speaker">Santa</span>
           <p>${escapeHtml(bubbleText)}</p>
+          <div class="eoc-welcome-controls" role="group" aria-label="Santa welcome audio">
+            <button type="button" class="eoc-santa-btn" data-action="santa-welcome-replay" aria-label="Replay Santa welcome">Replay</button>
+            <button type="button" class="eoc-santa-btn" data-action="santa-welcome-skip" aria-label="Skip Santa welcome voice">Skip</button>
+          </div>
         </div>
 
         <div class="eoc-dash-panel">
@@ -1894,115 +2066,104 @@ export function createGameUI(root, options = {}) {
       ...(savedProgress?.bestTurns || {}),
       ...(state.stats?.bestTurns || {}),
     };
-    return { completed, unlocked, bestTurns };
+    const bestStars = {
+      ...(savedProgress?.bestStars || {}),
+      ...(state.stats?.bestStars || {}),
+    };
+    for (const lvl of levels) {
+      if (!lvl?.id) continue;
+      if (completed.has(lvl.id) && Number.isFinite(bestTurns[lvl.id]) && lvl.parTurns) {
+        const fromTurns = calculateStars(bestTurns[lvl.id], lvl.parTurns);
+        if (fromTurns > (bestStars[lvl.id] ?? 0)) bestStars[lvl.id] = fromTurns;
+      }
+    }
+    return { completed, unlocked, bestTurns, bestStars };
   }
 
-  function renderLevelCardHtml(lvl, idx, { completed, unlocked, bestTurns }) {
+  function renderStarRowHtml(stars, { showEmpty = true } = {}) {
+    const count = Math.max(0, Math.min(3, Number(stars) || 0));
+    return [1, 2, 3].map((slot) => {
+      const filled = slot <= count;
+      if (!filled && !showEmpty) return '';
+      return `<span class="eoc-star ${filled ? 'is-earned' : 'is-empty'}" aria-hidden="true">${filled ? '★' : '☆'}</span>`;
+    }).join('');
+  }
+
+  function renderPyramidTileHtml(lvl, idx, { completed, unlocked, bestTurns, bestStars }) {
     const levelNum = idx + 1;
+    const paddedNum = String(levelNum).padStart(2, '0');
     const done = completed.has(lvl.id) || completed.has(idx);
     const isUnlocked = unlocked.has(lvl.id);
     const active = idx === state.levelIndex && state.screen !== 'title';
-    const showSub = !isDuplicateLevelLabel(lvl.subtitle, levelNum);
-    const desc = lvl.challenge || lvl.idea || lvl.objective || '';
-    const cardEchoes = lvl.id === 'echo-choir' ? 1 : (lvl.minEchoes ?? 1);
-    const parTurns = Number.isFinite(lvl.parTurns) ? lvl.parTurns : null;
+    const stars = done
+      ? Math.max(1, Number(bestStars[lvl.id]) || (Number.isFinite(bestTurns[lvl.id]) ? calculateStars(bestTurns[lvl.id], lvl.parTurns) : 1))
+      : 0;
+    const chapterNum = lvl.chapterNumber || Math.ceil(levelNum / 5);
+    const title = lvl.name || `Level ${levelNum}`;
     const best = Number.isFinite(bestTurns[lvl.id]) ? bestTurns[lvl.id] : null;
-    const difficulty = lvl.difficulty || '';
-    const diffSlug = difficulty.toLowerCase().replace(/[^a-z]+/g, '-');
-    const reqIdx = lvl.unlockAfter ? levels.findIndex((item) => item.id === lvl.unlockAfter) : idx - 1;
-    const lockHint = reqIdx >= 0 ? `Finish Level ${reqIdx + 1}` : 'Locked';
-    const turnMeta = best !== null && parTurns !== null
-      ? `Best ${best} · Par ${parTurns}`
-      : (parTurns !== null ? `Par ${parTurns}` : (best !== null ? `Best ${best}` : ''));
+    const parTurns = Number.isFinite(lvl.parTurns) ? lvl.parTurns : null;
+    const tipParts = [
+      `Level ${paddedNum}: ${title}`,
+      lvl.chapterTitle ? `Ch ${chapterNum}: ${lvl.chapterTitle}` : `Chapter ${chapterNum}`,
+      lvl.difficulty || '',
+      done ? `${stars}/3 stars` : (isUnlocked ? 'Available' : 'Locked'),
+      best !== null ? `Best ${best}` : '',
+      parTurns !== null ? `Par ${parTurns}` : '',
+    ].filter(Boolean);
 
     return `
       <button
         type="button"
-        class="eoc-level-card ${done ? 'is-complete' : ''} ${active ? 'is-current' : ''} ${!isUnlocked ? 'is-locked' : ''}"
+        class="eoc-pyramid-tile is-ch-${chapterNum} ${done ? 'is-complete' : ''} ${active ? 'is-current' : ''} ${!isUnlocked ? 'is-locked' : 'is-available'}"
         data-select-level="${idx}"
+        title="${escapeHtml(tipParts.join(' · '))}"
+        aria-label="${escapeHtml(tipParts.join(', '))}"
         ${isUnlocked ? '' : 'disabled aria-disabled="true"'}
       >
-        <div class="eoc-level-card-top">
-          <span class="eoc-level-num">Level ${levelNum}</span>
-          ${difficulty ? `<span class="eoc-difficulty-badge is-${escapeHtml(diffSlug)}">${escapeHtml(difficulty)}</span>` : ''}
-          <span class="eoc-level-tier-icon">${isUnlocked ? ICONS.treeMini(done ? 3 : (lvl.treeTier ?? 1)) : '<span aria-hidden="true">🔒</span>'}</span>
-        </div>
-        <h3>${escapeHtml(lvl.name || `Level ${levelNum}`)}</h3>
-        ${showSub ? `<p class="eoc-level-sub">${escapeHtml(lvl.subtitle)}</p>` : ''}
-        ${desc ? `<p class="eoc-level-idea">${escapeHtml(desc)}</p>` : ''}
-        <div class="eoc-level-meta">
-          <span>${cardEchoes} ${cardEchoes === 1 ? 'Echo' : 'Echoes'}${turnMeta ? ` · ${escapeHtml(turnMeta)}` : ''}</span>
-          <span>${done ? '★ Done' : (isUnlocked ? 'Play →' : escapeHtml(lockHint))}</span>
-        </div>
+        <span class="eoc-pyramid-ch-tag" aria-hidden="true">C${chapterNum}</span>
+        <span class="eoc-pyramid-num">${paddedNum}</span>
+        <span class="eoc-pyramid-status" aria-hidden="true">
+          ${!isUnlocked ? '🔒' : (done ? '<span class="eoc-pyramid-check">✓</span>' : '')}
+        </span>
+        <span class="eoc-pyramid-stars" aria-hidden="true">
+          ${done ? renderStarRowHtml(stars, { showEmpty: true }) : ''}
+        </span>
       </button>
     `;
   }
 
   function buildLevelSelectOverlay() {
     const sets = getProgressSets();
-    const countLabel = `${levels.length} ${levels.length === 1 ? 'Level' : 'Levels'}`;
-    const doneCount = levels.filter((lvl, idx) => sets.completed.has(lvl.id) || sets.completed.has(idx)).length;
-    const progressLabel = chapters.length > 0
-      ? `${chapters.length} Chapters · ${doneCount}/${levels.length} Done`
-      : countLabel;
+    const summary = getCampaignSummary(
+      levels,
+      {
+        completedLevels: [...sets.completed],
+        bestTurns: sets.bestTurns,
+        bestStars: sets.bestStars,
+      },
+      chapters,
+    );
+    const rows = buildPyramidRows(levels);
+    const rowsHtml = rows.map((row, rIdx) => `
+      <div class="eoc-pyramid-row" data-pyramid-row="${rIdx + 1}" role="group" aria-label="Pyramid row ${rIdx + 1}">
+        ${row.map(({ lvl, idx }) => renderPyramidTileHtml(lvl, idx, sets)).join('')}
+      </div>
+    `).join('');
 
-    let bodyHtml = '';
-    if (chapters.length > 0) {
-      const currentLevel = levels[state.levelIndex] || levels[savedProgress?.levelIndex ?? 0] || levels[0];
-      const defaultChapterId = currentLevel?.chapterId || chapters[0]?.id || '';
-      const activeChapterId = expandedChapterId === '__none__'
-        ? ''
-        : (expandedChapterId || defaultChapterId);
-
-      const chapterSections = chapters.map((chapter, chIdx) => {
-        const chLevels = (chapter.levelIds || [])
-          .map((id) => {
-            const idx = levels.findIndex((l) => l.id === id);
-            return idx >= 0 ? { lvl: levels[idx], idx } : null;
-          })
-          .filter(Boolean);
-        const chDone = chLevels.filter(({ lvl, idx }) => sets.completed.has(lvl.id) || sets.completed.has(idx)).length;
-        const chUnlocked = chLevels.some(({ lvl }) => sets.unlocked.has(lvl.id));
-        const isExpanded = activeChapterId === chapter.id;
-        const diffSlug = String(chapter.difficulty || '').toLowerCase().replace(/[^a-z]+/g, '-');
-        const cardsHtml = isExpanded
-          ? `<div class="eoc-level-grid">${chLevels.map(({ lvl, idx }) => renderLevelCardHtml(lvl, idx, sets)).join('')}</div>`
-          : '';
-
-        return `
-          <section class="eoc-chapter-section ${isExpanded ? 'is-expanded' : ''} ${chDone === chLevels.length && chLevels.length > 0 ? 'is-complete' : ''} ${!chUnlocked ? 'is-locked' : ''}">
-            <button
-              type="button"
-              class="eoc-chapter-header"
-              data-toggle-chapter="${escapeHtml(chapter.id)}"
-              aria-expanded="${isExpanded ? 'true' : 'false'}"
-            >
-              <div class="eoc-chapter-heading">
-                <span class="eoc-chapter-kicker">Chapter ${chapter.number ?? chIdx + 1}</span>
-                <span class="eoc-chapter-title">${escapeHtml(chapter.title)}</span>
-              </div>
-              <div class="eoc-chapter-meta">
-                ${chapter.difficulty ? `<span class="eoc-difficulty-badge is-${escapeHtml(diffSlug)}">${escapeHtml(chapter.difficulty)}</span>` : ''}
-                <span class="eoc-chapter-progress">${chDone}/${chLevels.length}</span>
-                <span class="eoc-chapter-chevron" aria-hidden="true">${isExpanded ? '▾' : '▸'}</span>
-              </div>
-            </button>
-            ${cardsHtml}
-          </section>
-        `;
-      }).join('');
-
-      bodyHtml = `<div class="eoc-chapters">${chapterSections}</div>`;
-    } else {
-      bodyHtml = `<div class="eoc-level-grid">${levels.map((lvl, idx) => renderLevelCardHtml(lvl, idx, sets)).join('')}</div>`;
-    }
+    const legendHtml = chapters.length > 0
+      ? `<div class="eoc-pyramid-legend" aria-label="Chapters">${chapters.map((ch, i) => `
+          <span class="eoc-pyramid-legend-item is-ch-${ch.number ?? i + 1}">
+            <strong>Ch ${ch.number ?? i + 1}:</strong> ${escapeHtml(ch.title)}
+          </span>
+        `).join('')}</div>`
+      : '';
 
     return `
       <div class="eoc-backdrop" data-action="close-modal">
         <div class="eoc-dialog eoc-dialog-wide eoc-level-select-dialog" role="dialog" aria-modal="true" aria-labelledby="eoc-levels-heading">
           <div class="eoc-dialog-header">
             <div>
-              <p class="eoc-kicker">${escapeHtml(progressLabel)}</p>
+              <p class="eoc-kicker">Christmas Pyramid · ${summary.completedCount}/${summary.totalLevels} Lit</p>
               <h2 id="eoc-levels-heading">Select a Level</h2>
             </div>
             <div class="eoc-header-right">
@@ -2010,7 +2171,26 @@ export function createGameUI(root, options = {}) {
               <button type="button" class="eoc-icon-btn" data-action="close-modal" aria-label="Close level select">✕</button>
             </div>
           </div>
-          <div class="eoc-level-select-scroll">${bodyHtml}</div>
+
+          <div class="eoc-campaign-summary" role="status" aria-label="Campaign summary">
+            <div class="eoc-summary-chip">
+              <span>Completed</span>
+              <strong>${summary.completedCount}/${summary.totalLevels}</strong>
+            </div>
+            <div class="eoc-summary-chip">
+              <span>Total Stars</span>
+              <strong>★ ${summary.totalStars}/${summary.maxStars}</strong>
+            </div>
+            <div class="eoc-summary-chip is-wide">
+              <span>Highest Achievement</span>
+              <strong>${escapeHtml(summary.highestAchievement)}</strong>
+            </div>
+          </div>
+
+          <div class="eoc-level-select-scroll">
+            <div class="eoc-pyramid" role="region" aria-label="25-level Christmas Pyramid">${rowsHtml}</div>
+            ${legendHtml}
+          </div>
         </div>
       </div>
     `;
@@ -2108,6 +2288,10 @@ export function createGameUI(root, options = {}) {
     const echoes = Array.isArray(state.echoes) ? state.echoes.length : 0;
     const tier = state.treeTier ?? meta.treeTier ?? state.levelIndex + 1;
     const parTurns = state.parTurns ?? meta.parTurns ?? null;
+    const earnedStars = calculateStars(state.turn ?? 0, parTurns);
+    const starsHtml = earnedStars > 0
+      ? `<div class="eoc-complete-stars" aria-label="Earned ${earnedStars} out of 3 stars">${renderStarRowHtml(earnedStars, { showEmpty: true })}</div>`
+      : '';
     const summaryText = isChapterEnd && chapter?.completionMessage
       ? chapter.completionMessage
       : (isChoir
@@ -2122,6 +2306,7 @@ export function createGameUI(root, options = {}) {
           <div class="eoc-celebrate-tree">${ICONS.treeMini(tier)}</div>
           <p class="eoc-kicker">${isChapterEnd ? `Chapter ${chapter?.number ?? meta.chapterNumber ?? ''} Complete` : (isChoir ? 'Melody Complete' : 'Level Complete')}</p>
           <h2 id="eoc-complete-heading">${escapeHtml(state.levelName || meta.name || `Level ${(state.levelIndex ?? 0) + 1}`)}</h2>
+          ${starsHtml}
           <p class="eoc-dialog-copy">${escapeHtml(summaryText)}</p>
           ${rewardHtml}
           ${buildSantaInlineBox()}
@@ -2583,6 +2768,8 @@ export function createGameUI(root, options = {}) {
       santaLineToken += 1;
       santaVisible = false;
       santaText = '';
+      santaHasSpokenTitle = false;
+      santa.stopSpeaking?.();
       welcomeBubbleDone = false;
       welcomeBubbleState = 'hidden';
     }
@@ -2736,21 +2923,34 @@ export function createGameUI(root, options = {}) {
     }
 
     // Smart non-spammy Santa triggers: one line per screen change or milestone.
-    const enteringLevel = state.screen === 'playing'
-      && (prevScreen !== 'playing' || lastSantaLevelIntro !== state.levelIndex);
-    if (state.screen === 'title') {
-      if (!landingVisible) {
-        triggerDashboardDialogue();
-      }
-    } else if (enteringLevel) {
-      santaHasSpokenTitle = false;
-      landingVisible = false;
-      landingTransitioning = false;
+const openingCue = getSantaOpeningCue({
+      screen: state.screen,
+      prevScreen,
+      levelIndex: state.levelIndex,
+      spokenTitle: santaHasSpokenTitle,
+      lastIntroLevel: lastSantaLevelIntro,
+    });
+    if (openingCue === 'title') {
+      santaHasSpokenTitle = true;
+      showSantaLine(
+        { type: 'title' },
+        {
+          autoSpeak: true,
+          pose: 'talking',
+          poseDurationMs: 4200,
+          force: true,
+          scriptOnly: true,
+        },
+      );
+    } else if (openingCue === 'intro') {
+      // Cancel any pending dashboard welcome before the level intro begins.
       hideWelcomeBubbleImmediately();
+      santaLineToken += 1;
+      santa.stopSpeaking?.();
       lastSantaLevelIntro = state.levelIndex;
       showSantaLine(
         { type: 'intro' },
-        { autoSpeak: true, pose: 'pointing', poseDurationMs: 3800 },
+        { autoSpeak: true, pose: 'pointing', poseDurationMs: 3800, scriptOnly: true },
       );
     } else if (state.screen === 'levelComplete' && prevScreen !== 'levelComplete') {
       santaHasSpokenTitle = false;
@@ -2792,10 +2992,18 @@ export function createGameUI(root, options = {}) {
         ...(savedProgress?.bestTurns || {}),
         ...(state.stats?.bestTurns || {}),
       };
+      const mergedBestStars = {
+        ...(savedProgress?.bestStars || {}),
+        ...(state.stats?.bestStars || {}),
+      };
       if (state.screen === 'levelComplete' && currentMeta.id && Number(state.turn ?? 0) > 0) {
         const t = Number(state.turn);
         if (!Number.isFinite(mergedBestTurns[currentMeta.id]) || t < mergedBestTurns[currentMeta.id]) {
           mergedBestTurns[currentMeta.id] = t;
+        }
+        const earned = calculateStars(t, currentMeta.parTurns ?? state.parTurns);
+        if (earned > (mergedBestStars[currentMeta.id] ?? 0)) {
+          mergedBestStars[currentMeta.id] = earned;
         }
         if (!mergedCompleted.includes(currentMeta.id)) mergedCompleted.push(currentMeta.id);
       }
@@ -2811,6 +3019,7 @@ export function createGameUI(root, options = {}) {
         completedLevels: mergedCompleted,
         unlockedLevelIds: nextUnlocked,
         bestTurns: mergedBestTurns,
+        bestStars: mergedBestStars,
         turn: Number(state.turn ?? 0),
         echoCount: Array.isArray(state.echoes) ? state.echoes.length : 0,
         levelName: state.levelName || currentMeta.name || '',
@@ -3090,6 +3299,7 @@ export function createGameUI(root, options = {}) {
         }, reducedMotion ? 20 : 460);
         break;
       case 'play-dashboard':
+        hideWelcomeBubbleImmediately();
         if (savedProgress) {
           modalView = 'playChoice';
           renderHud();
@@ -3111,6 +3321,8 @@ export function createGameUI(root, options = {}) {
       case 'continue-game':
         if (!savedProgress || isCampaignComplete(levels, savedProgress)) return;
         cancelPendingDashboardSpeech();
+        hideWelcomeBubbleImmediately();
+        setSantaPose('happy', 1800);
         setSantaPose('happy', 1800);
         applySantaAvatarPose('happy');
         modalView = null;
@@ -3147,6 +3359,7 @@ export function createGameUI(root, options = {}) {
         renderOverlay();
         break;
       case 'play':
+        hideWelcomeBubbleImmediately();
         getActiveAudio()?.unlock?.();
         cancelPendingDashboardSpeech();
         setSantaPose('happy', 1800);
@@ -3201,6 +3414,7 @@ export function createGameUI(root, options = {}) {
         renderOverlay();
         break;
       case 'start-tutorial':
+        hideWelcomeBubbleImmediately();
         modalView = null;
         renderHud();
         renderOverlay();
@@ -3318,6 +3532,20 @@ export function createGameUI(root, options = {}) {
         updateVoiceStatusDom();
         break;
       }
+      case 'santa-welcome-replay':
+        if (state.screen === 'title' && !modalView) {
+          santa.replay();
+          updateVoiceStatusDom();
+        }
+        break;
+      case 'santa-welcome-skip':
+        if (state.screen === 'title') {
+          santaLineToken += 1;
+          if (typeof santa.skip === 'function') santa.skip();
+          else santa.stopSpeaking?.();
+          updateVoiceStatusDom();
+        }
+        break;
       case 'santa-replay':
         santaVisible = true;
         renderSantaCard();

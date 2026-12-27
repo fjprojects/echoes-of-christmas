@@ -87,27 +87,43 @@ const renderer = createRenderer(canvas);
 
 const PROGRESS_STORAGE_KEY = 'echoes-of-christmas-progress';
 
-function loadBestTurns() {
-  const best = {};
+function loadBestRecords() {
+  const bestTurns = {};
+  const bestStars = {};
   try {
     const raw = window.localStorage?.getItem(PROGRESS_STORAGE_KEY);
-    if (!raw) return best;
+    if (!raw) return { bestTurns, bestStars };
     const parsed = JSON.parse(raw);
     if (parsed?.bestTurns && typeof parsed.bestTurns === 'object') {
       for (const [id, value] of Object.entries(parsed.bestTurns)) {
         const n = Number(value);
-        if (Number.isFinite(n) && n > 0) best[id] = Math.round(n);
+        if (Number.isFinite(n) && n > 0) bestTurns[id] = Math.round(n);
+      }
+    }
+    if (parsed?.bestStars && typeof parsed.bestStars === 'object') {
+      for (const [id, value] of Object.entries(parsed.bestStars)) {
+        const s = Number(value);
+        if (Number.isFinite(s) && s >= 1 && s <= 3) bestStars[id] = Math.round(s);
       }
     }
   } catch {
     // Ignore storage read errors in restricted browsers.
   }
-  return best;
+  return { bestTurns, bestStars };
 }
 
-// Per-session campaign totals and persistent best-turn records.
+function computeStarsForLevel(turns, parTurns) {
+  if (!Number.isFinite(turns) || turns <= 0 || !Number.isFinite(parTurns) || parTurns <= 0) return 0;
+  if (turns <= Math.ceil(parTurns)) return 3;
+  if (turns <= Math.ceil(parTurns * 1.5)) return 2;
+  return 1;
+}
+
+// Per-session campaign totals and persistent best-turn / best-star records.
 const solvedStats = new Map();
-let bestTurnsById = loadBestTurns();
+const initialBest = loadBestRecords();
+let bestTurnsById = initialBest.bestTurns;
+let bestStarsById = initialBest.bestStars;
 
 let hintVisible = false;
 let lastDirection = 'down';
@@ -128,6 +144,7 @@ function getCampaignStats() {
     totalEchoes: entries.reduce((sum, entry) => sum + entry.echoes, 0),
     completedLevels: [...solvedStats.keys()],
     bestTurns: { ...bestTurnsById },
+    bestStars: { ...bestStarsById },
   };
 }
 
@@ -171,13 +188,20 @@ function sync() {
 function recordSolvedLevel() {
   const levelId = controller.level.id;
   const turns = controller.tick;
+  const parTurns = LEVEL_BY_ID[levelId]?.parTurns ?? null;
+  const earnedStars = computeStarsForLevel(turns, parTurns);
   solvedStats.set(levelId, {
     turns,
     echoes: controller.echoCount,
+    stars: earnedStars,
   });
   const prevBest = bestTurnsById[levelId];
   if (!Number.isFinite(prevBest) || turns < prevBest) {
     bestTurnsById[levelId] = turns;
+  }
+  const prevStars = bestStarsById[levelId] ?? 0;
+  if (earnedStars > prevStars) {
+    bestStarsById[levelId] = earnedStars;
   }
 }
 
@@ -290,6 +314,7 @@ function playFromStart() {
     try {
       if (!window.localStorage?.getItem(PROGRESS_STORAGE_KEY)) {
         bestTurnsById = {};
+        bestStarsById = {};
       }
     } catch {
       // Ignore storage access errors.
