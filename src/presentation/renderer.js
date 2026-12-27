@@ -396,7 +396,7 @@ export function computeBoardLayout(viewportW, viewportH, gridW, gridH, insets = 
   const availH = Math.max(96, height - padTop - padBottom);
 
   const maxTile = 84;
-  const minTile = 16;
+  const minTile = 12;
   const rawTile = Math.floor(Math.min(availW / cols, availH / rows));
   const tileSize = Math.max(minTile, Math.min(maxTile, rawTile));
 

@@ -208,6 +208,9 @@ test('computeBoardLayout keeps the entire board outside HUD and Santa dialogue i
     { name: 'tablet-bottom-rail-1024', vw: 1024, vh: 768, gw: 15, gh: 11, insets: { top: 100, right: 0, bottom: 240, left: 0 } },
     { name: 'tablet-portrait-768', vw: 768, vh: 1024, gw: 13, gh: 9, insets: { top: 100, right: 0, bottom: 260, left: 0 } },
     { name: 'mobile-bottom-rail-390', vw: 390, vh: 844, gw: 15, gh: 11, insets: { top: 96, right: 0, bottom: 320, left: 0 } },
+    { name: 'mobile-se-320', vw: 320, vh: 568, gw: 17, gh: 6, insets: { top: 76, right: 0, bottom: 210, left: 0 } },
+    { name: 'mobile-android-360', vw: 360, vh: 800, gw: 15, gh: 11, insets: { top: 90, right: 0, bottom: 290, left: 0 } },
+    { name: 'mobile-landscape-844x390', vw: 844, vh: 390, gw: 17, gh: 6, insets: { top: 64, right: 0, bottom: 130, left: 0 } },
     { name: 'echo-choir-wide-1280', vw: 1280, vh: 720, gw: 12, gh: 3, insets: { top: 104, right: 320, bottom: 130, left: 0 } },
   ];
 
@@ -217,7 +220,7 @@ test('computeBoardLayout keeps the entire board outside HUD and Santa dialogue i
     assert.ok(layout.offsetY + layout.boardH <= c.vh - c.insets.bottom, `${c.name}: board bottom overlaps bottom dock/dialogue`);
     assert.ok(layout.offsetX >= c.insets.left, `${c.name}: board left overlaps left inset`);
     assert.ok(layout.offsetX + layout.boardW <= c.vw - c.insets.right, `${c.name}: board right overlaps side Santa panel`);
-    assert.ok(layout.tileSize >= 16, `${c.name}: tiles must remain readable`);
+    assert.ok(layout.tileSize >= 12, `${c.name}: tiles must remain readable`);
   }
 });
 
