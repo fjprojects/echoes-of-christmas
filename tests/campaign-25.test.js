@@ -5,7 +5,16 @@ import { CAMPAIGN_MANIFEST, CHAPTERS, LEVELS, RAW_LEVELS } from '../src/game/lev
 import { GameController, PHASES } from '../src/game/gameController.js';
 import { createAttempt, step } from '../src/game/simulation.js';
 import { ACTIONS } from '../src/game/actions.js';
-import { computeUnlockedLevelIds, migrateSavedProgress, resolveContinueLevelIndex, isCampaignComplete } from '../src/presentation/ui.js';
+import {
+  PYRAMID_ROW_COUNTS,
+  buildPyramidRows,
+  calculateStars,
+  computeUnlockedLevelIds,
+  getCampaignSummary,
+  isCampaignComplete,
+  migrateSavedProgress,
+  resolveContinueLevelIndex,
+} from '../src/presentation/ui.js';
 
 function isSoloSolvable(level) {
   const start = createAttempt(level, 0);
@@ -135,6 +144,66 @@ test('progressive unlocking unlocks next level only after completing prerequisit
   );
   assert.ok(afterCh1.includes('two-hands'), 'finishing chapter 1 unlocks chapter 2 opener');
   assert.equal(afterCh1.includes('lantern-grove'), false);
+});
+
+test('pyramid layout builds 5 centered rows of 1, 3, 5, 7, 9 tiles in sequential order', () => {
+  const rows = buildPyramidRows(CAMPAIGN_MANIFEST);
+  assert.equal(rows.length, 5);
+  assert.deepEqual(rows.map((r) => r.length), [...PYRAMID_ROW_COUNTS]);
+  const flattened = rows.flat();
+  assert.equal(flattened.length, 25);
+  flattened.forEach((item, idx) => {
+    assert.equal(item.idx, idx);
+    assert.equal(item.lvl.number, idx + 1);
+  });
+});
+
+test('three-star calculation, summary totals, and non-downgrading persistence work accurately', () => {
+  assert.equal(calculateStars(0, 20), 0);
+  assert.equal(calculateStars(-1, 20), 0);
+
+  assert.equal(calculateStars(18, 20), 3);
+  assert.equal(calculateStars(20, 20), 3);
+  assert.equal(calculateStars(21, 20), 2);
+  assert.equal(calculateStars(30, 20), 2);
+  assert.equal(calculateStars(31, 20), 1);
+
+  assert.equal(calculateStars(15, 15), 3);
+  assert.equal(calculateStars(23, 15), 2);
+  assert.equal(calculateStars(24, 15), 1);
+
+  const migrated = migrateSavedProgress(
+    {
+      version: 2,
+      levelId: 'frosty-detour',
+      levelIndex: 1,
+      completedLevels: ['first-echo', 'frosty-detour'],
+      bestTurns: {
+        'first-echo': 16,
+        'frosty-detour': 25,
+      },
+      bestStars: {
+        'frosty-detour': 2,
+      },
+    },
+    CAMPAIGN_MANIFEST,
+  );
+  assert.equal(migrated.bestStars['first-echo'], 3);
+  assert.equal(migrated.bestStars['frosty-detour'], 2);
+
+  const summary = getCampaignSummary(
+    CAMPAIGN_MANIFEST,
+    {
+      completedLevels: ['first-echo', 'frosty-detour'],
+      bestTurns: { 'first-echo': 16, 'frosty-detour': 25, 'patient-step': 10 },
+      bestStars: { 'first-echo': 3, 'frosty-detour': 2, 'patient-step': 3 },
+    },
+    CHAPTERS,
+  );
+  assert.equal(summary.completedCount, 2);
+  assert.equal(summary.totalLevels, 25);
+  assert.equal(summary.totalStars, 5);
+  assert.equal(summary.maxStars, 75);
 });
 
 test('resolveContinueLevelIndex targets the next incomplete level after completing Level 1', () => {

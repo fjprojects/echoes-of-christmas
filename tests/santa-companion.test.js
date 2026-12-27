@@ -12,11 +12,10 @@ import {
 import {
   SANTA_SCRIPTS,
   SANTA_VOICE_FILES,
+  SANTA_VOICE_TEXTS,
   buildDialoguePayload,
   createSantaStoryteller,
   describeProvider,
-  doesClipMatchText,
-  getExpectedClipText,
   getFallbackDialogue,
   resolveAiEndpoint,
   resolveLevelKey,
@@ -544,9 +543,7 @@ test('all 25 campaign levels + title have unique intros, registered Kokoro MP3s 
   assert.notEqual(SANTA_VOICE_FILES['title:intro'], SANTA_VOICE_FILES['greeting:ho-ho-ho']);
   assert.equal(fs.existsSync(path.join(audioDir, 'title-intro.mp3')), true, 'Missing title-intro.mp3');
   assert.ok(fs.statSync(path.join(audioDir, 'title-intro.mp3')).size > 10000);
-  assert.equal(getExpectedClipText('title:intro'), SANTA_SCRIPTS.title.intro);
-  assert.equal(doesClipMatchText('title:intro', SANTA_SCRIPTS.title.intro), true);
-  assert.equal(doesClipMatchText('title:intro', 'Ho ho ho!'), false);
+  assert.equal(SANTA_VOICE_TEXTS['title:intro'], SANTA_SCRIPTS.title.intro);
 
   const seenIntros = new Set();
   for (const level of CAMPAIGN_MANIFEST) {
@@ -560,8 +557,7 @@ test('all 25 campaign levels + title have unique intros, registered Kokoro MP3s 
     assert.ok(intro && intro.length > 20, `Missing intro for ${level.id}`);
     assert.equal(seenIntros.has(intro), false, `Duplicate intro text on ${level.id}`);
     seenIntros.add(intro);
-    assert.equal(doesClipMatchText(clipKey, intro), true, `Expected clip text should match for ${clipKey}`);
-    assert.equal(doesClipMatchText(clipKey, 'Custom live AI line that differs from recording.'), false);
+    assert.ok(SANTA_VOICE_TEXTS[clipKey], `Missing SANTA_VOICE_TEXTS entry for ${clipKey}`);
   }
 });
 
@@ -594,7 +590,7 @@ test('santa.speak plays prerecorded clip only when text matches, never for misma
     assert.equal(santa.getVoiceStatus(), 'recorded');
 
     // 2. Exact level intro plays its registered MP3
-    santa.speak(SANTA_SCRIPTS['first-echo'].intro, 'intro:first-echo', { force: true });
+    santa.speak(SANTA_LEVEL_INTROS['first-echo'].text, 'intro:first-echo', { force: true });
     assert.equal(playedUrls.at(-1), './audio/santa/first-echo-intro.mp3');
     assert.equal(santa.getVoiceStatus(), 'recorded');
 

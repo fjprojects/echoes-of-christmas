@@ -777,6 +777,199 @@ kbd {
   gap: 10px;
 }
 
+/* ---------- Christmas Pyramid Level Select & 3-Star Rating ---------- */
+.eoc-campaign-summary {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) minmax(0, 1.5fr);
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.eoc-summary-chip {
+  padding: 9px 12px;
+  border-radius: var(--eoc-radius-sm);
+  background: rgba(12, 24, 48, 0.72);
+  border: 1px solid rgba(206, 226, 255, 0.22);
+  text-align: center;
+}
+
+.eoc-summary-chip span {
+  display: block;
+  font-size: 0.64rem;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  color: var(--eoc-text-dim);
+}
+
+.eoc-summary-chip strong {
+  display: block;
+  margin-top: 2px;
+  font-size: 0.96rem;
+  color: var(--eoc-gold-bright);
+  font-variant-numeric: tabular-nums;
+}
+
+.eoc-pyramid {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 4px 12px;
+}
+
+.eoc-pyramid-row {
+  display: flex;
+  justify-content: center;
+  align-items: stretch;
+  gap: 8px;
+  flex-wrap: nowrap;
+  max-width: 100%;
+}
+
+.eoc-pyramid-tile {
+  position: relative;
+  width: 68px;
+  min-height: 76px;
+  padding: 6px 4px 5px;
+  border-radius: 12px;
+  border: 1px solid rgba(206, 226, 255, 0.28);
+  background: linear-gradient(165deg, rgba(24, 44, 78, 0.88), rgba(11, 22, 44, 0.95));
+  color: var(--eoc-text);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px;
+  transition: transform 150ms ease, border-color 150ms ease, box-shadow 150ms ease;
+}
+
+.eoc-pyramid-tile:hover:not(:disabled) {
+  transform: translateY(-2px);
+  border-color: var(--eoc-gold-bright);
+  box-shadow: 0 8px 18px rgba(0, 0, 0, 0.42), 0 0 16px rgba(246, 201, 99, 0.28);
+}
+
+.eoc-pyramid-tile.is-current {
+  border-color: var(--eoc-gold-bright);
+  box-shadow: 0 0 0 2px rgba(246, 201, 99, 0.85), 0 0 18px rgba(246, 201, 99, 0.36);
+}
+
+.eoc-pyramid-tile.is-complete {
+  border-color: rgba(125, 227, 160, 0.62);
+  background: linear-gradient(165deg, rgba(22, 58, 56, 0.88), rgba(11, 28, 42, 0.95));
+}
+
+.eoc-pyramid-tile.is-locked,
+.eoc-pyramid-tile:disabled {
+  opacity: 0.44;
+  cursor: not-allowed;
+  filter: grayscale(0.45);
+}
+
+.eoc-pyramid-ch-tag {
+  font-size: 0.56rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--eoc-cyan);
+}
+
+.eoc-pyramid-tile.is-ch-2 .eoc-pyramid-ch-tag { color: #ffd875; }
+.eoc-pyramid-tile.is-ch-3 .eoc-pyramid-ch-tag { color: #9cf5d2; }
+.eoc-pyramid-tile.is-ch-4 .eoc-pyramid-ch-tag { color: #ffc599; }
+.eoc-pyramid-tile.is-ch-5 .eoc-pyramid-ch-tag { color: #ffbdd6; }
+
+.eoc-pyramid-num {
+  font-family: var(--eoc-font-display);
+  font-size: 1.08rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+  color: #fff6dc;
+}
+
+.eoc-pyramid-status {
+  font-size: 0.72rem;
+  line-height: 1;
+  min-height: 12px;
+}
+
+.eoc-pyramid-check {
+  color: #8df0b0;
+  font-weight: 700;
+}
+
+.eoc-pyramid-stars {
+  display: inline-flex;
+  gap: 1px;
+  font-size: 0.68rem;
+  line-height: 1;
+  min-height: 11px;
+}
+
+.eoc-star.is-earned {
+  color: var(--eoc-gold-bright);
+  text-shadow: 0 0 6px rgba(255, 214, 108, 0.55);
+}
+
+.eoc-star.is-empty {
+  color: rgba(206, 226, 255, 0.34);
+}
+
+.eoc-complete-stars {
+  display: inline-flex;
+  justify-content: center;
+  gap: 6px;
+  font-size: 1.55rem;
+  margin: 4px 0 8px;
+}
+
+.eoc-pyramid-legend {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px 14px;
+  margin-top: 8px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  font-size: 0.72rem;
+  color: var(--eoc-text-dim);
+}
+
+.eoc-pyramid-legend-item strong {
+  color: var(--eoc-gold-bright);
+}
+
+@media (max-width: 720px) {
+  .eoc-campaign-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .eoc-summary-chip.is-wide {
+    grid-column: 1 / -1;
+  }
+  .eoc-pyramid-row {
+    gap: 4px;
+  }
+  .eoc-pyramid-tile {
+    width: clamp(32px, 9.6vw, 50px);
+    min-height: 54px;
+    padding: 4px 2px;
+    border-radius: 8px;
+  }
+  .eoc-pyramid-ch-tag {
+    display: none;
+  }
+  .eoc-pyramid-num {
+    font-size: 0.84rem;
+  }
+  .eoc-pyramid-stars {
+    font-size: 0.52rem;
+  }
+}
+
 /* Level Selection Grid & 5-Chapter Accordion */
 .eoc-level-select-dialog {
   max-height: min(86vh, 820px);
