@@ -43,8 +43,11 @@ def synthesize_santa_speech(text: str, mood: str = "warm") -> dict:
 
     audio_bytes: Optional[bytes] = None
     provider = ""
+    attempted: list[str] = []
+    failures: list[str] = []
 
     if settings.ELEVENLABS_API_KEY and settings.ELEVENLABS_VOICE_ID:
+        attempted.append("elevenlabs")
         try:
             stability = 0.42 if mood in {"happy", "celebrating"} else 0.56
             url = (
@@ -64,10 +67,13 @@ def synthesize_santa_speech(text: str, mood: str = "warm") -> dict:
                 if resp.status_code == 200 and resp.content:
                     audio_bytes = resp.content
                     provider = "elevenlabs"
-        except Exception:
-            pass
+                else:
+                    failures.append(f"elevenlabs HTTP {resp.status_code}")
+        except Exception as exc:
+            failures.append(f"elevenlabs {type(exc).__name__}")
 
     if audio_bytes is None and settings.OPENAI_API_KEY:
+        attempted.append("openai")
         try:
             with httpx.Client(timeout=12.0) as client:
                 body = {
@@ -89,8 +95,10 @@ def synthesize_santa_speech(text: str, mood: str = "warm") -> dict:
                 if resp.status_code == 200 and resp.content:
                     audio_bytes = resp.content
                     provider = "openai"
-        except Exception:
-            pass
+                else:
+                    failures.append(f"openai HTTP {resp.status_code}")
+        except Exception as exc:
+            failures.append(f"openai {type(exc).__name__}")
 
     if audio_bytes:
         out_path.write_bytes(audio_bytes)
@@ -101,6 +109,16 @@ def synthesize_santa_speech(text: str, mood: str = "warm") -> dict:
             "audio_bytes": audio_bytes,
             "filename": file_name,
             "message": f"Generated with {provider} TTS and cached.",
+        }
+
+    if attempted:
+        return {
+            "ok": False,
+            "provider": "tts-failed",
+            "cached": False,
+            "audio_bytes": None,
+            "filename": file_name,
+            "message": f"Santa's natural voice service failed ({'; '.join(failures) or 'no audio returned'}). Subtitles are shown instead.",
         }
 
     return {

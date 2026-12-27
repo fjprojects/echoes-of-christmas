@@ -74,16 +74,19 @@ def _call_groq(system_prompt: str, user_prompt: str) -> Optional[dict]:
         from groq import Groq
 
         client = Groq(api_key=api_key, timeout=settings.LLM_TIMEOUT_SECONDS)
-        completion = client.chat.completions.create(
-            model=model,
-            messages=[
+        req_kwargs = {
+            "model": model,
+            "messages": [
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
             ],
-            temperature=0.5,
-            max_tokens=settings.LLM_MAX_TOKENS,
-            response_format={"type": "json_object"},
-        )
+            "temperature": 0.5,
+            "max_tokens": max(settings.LLM_MAX_TOKENS, 500) if "gpt-oss" in model.lower() else settings.LLM_MAX_TOKENS,
+            "response_format": {"type": "json_object"},
+        }
+        if "gpt-oss" in model.lower():
+            req_kwargs["reasoning_effort"] = "low"
+        completion = client.chat.completions.create(**req_kwargs)
         choice = completion.choices[0]
         content = choice.message.content or ""
         parsed = _safe_extract_json(content)
@@ -183,7 +186,7 @@ def generate_santa_reply(
         raw_text = str(result.get("text", "")).strip()
         raw_mood = str(result.get("mood", fallback_mood)).strip().lower()
         mood: MoodType = raw_mood if raw_mood in valid_moods else fallback_mood
-        if 8 <= len(raw_text) <= 380:
+        if 8 <= len(raw_text) <= 560:
             if trace:  # pragma: no cover
                 try:
                     trace.update(output={"provider": provider, "mood": mood})

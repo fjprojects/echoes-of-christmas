@@ -48,11 +48,13 @@ class ToolCallRecord(BaseModel):
 
 
 class SantaDialogueResponse(BaseModel):
-    text: str = Field(..., min_length=4, max_length=400)
+    text: str = Field(..., min_length=4, max_length=600)
     mood: MoodType = "warm"
     provider: str = "script-fallback"
+    is_live_ai: bool = False
     cached: bool = False
     guidance_level: GuidanceMode = "normal"
+    suggested_mode: Optional[GuidanceMode] = None
     tools_used: list[str] = Field(default_factory=list)
     voice_clip_key: str = ""
     disclaimer: str = "Santa can only read game state and suggest ideas."

@@ -10,14 +10,20 @@ from .schemas import GuidanceMode, ProgressSnapshot
 
 
 def choose_adaptive_guidance(requested: GuidanceMode, progress: ProgressSnapshot) -> GuidanceMode:
-    """Escalate hint helpfulness gently based on player struggle signals."""
-    if requested == "beginner":
-        return "beginner"
-    if progress.mistakes >= 4 or progress.time_spent_seconds >= 240 or progress.attempts >= 5:
-        return "beginner"
-    if requested == "extra" or progress.mistakes >= 2 or progress.rewinds >= 3:
+    """
+    Respect the player's explicitly selected guidance mode.
+    Never silently override it without the player's permission.
+    """
+    return requested if requested in {"normal", "extra", "beginner"} else "normal"
+
+
+def suggest_guidance_mode(requested: GuidanceMode, progress: ProgressSnapshot) -> GuidanceMode | None:
+    """Suggest (never force) a gentler mode when struggle signals pile up."""
+    if requested == "normal" and (progress.mistakes >= 2 or progress.rewinds >= 3 or progress.attempts >= 3):
         return "extra"
-    return "normal"
+    if requested == "extra" and (progress.mistakes >= 4 or progress.time_spent_seconds >= 240 or progress.attempts >= 5):
+        return "beginner"
+    return None
 
 
 def get_current_level(level_id: str) -> dict:
@@ -26,7 +32,12 @@ def get_current_level(level_id: str) -> dict:
         "id": level["id"],
         "number": level["number"],
         "title": level["title"],
+        "chapter": level.get("chapterTitle", ""),
+        "difficulty": level.get("difficulty", ""),
+        "challenge": level.get("challenge", ""),
         "mechanics": level["mechanics"],
+        "why_player_is_here": level.get("why", ""),
+        "first_step": level.get("first_step", ""),
         "min_echoes": level["min_echoes"],
     }
 
@@ -36,6 +47,10 @@ def get_level_objective(level_id: str) -> dict:
     return {
         "level_id": level["id"],
         "objective": level["objective"],
+        "chapter": level.get("chapterTitle", ""),
+        "challenge": level.get("challenge", ""),
+        "why_player_is_here": level.get("why", ""),
+        "first_step": level.get("first_step", ""),
         "gates": level["gates"],
         "melody": level["melody"],
     }
@@ -98,6 +113,7 @@ def generate_contextual_hint(
 ) -> dict:
     level = get_level(level_id)
     mode = choose_adaptive_guidance(requested_mode, progress)
+    suggested = suggest_guidance_mode(mode, progress)
 
     # Gate-specific missing requirement explanation
     missing = []
@@ -115,11 +131,12 @@ def generate_contextual_hint(
             missing.append(f"next bell to ring is {next_note} (order: {' -> '.join(level['melody'])})")
 
     hint_text = level["hints"][mode]
-    if missing and mode != "beginner":
-        hint_text = f"{hint_text} Right now, {missing[0]}."
+    if missing and mode == "extra":
+        hint_text = f"{hint_text} Right now: {'; '.join(missing)}."
 
     return {
         "guidance_level": mode,
+        "suggested_mode": suggested,
         "hint": hint_text,
         "missing_requirements": missing,
     }

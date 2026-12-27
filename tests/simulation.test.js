@@ -14,6 +14,14 @@ import { GameController, PHASES } from '../src/game/gameController.js';
 
 const { UP, DOWN, LEFT, RIGHT, WAIT } = ACTIONS;
 
+const byId = (id) => LEVELS.find((lvl) => lvl.id === id);
+const ORIGINAL_FOUR = [
+  byId('first-echo'),
+  byId('two-hands'),
+  byId('lantern-grove'),
+  byId('echo-choir'),
+];
+
 const repeat = (action, count) => Array(count).fill(action);
 
 function rawTestLevel(map, gateRules = {}, extra = {}) {
@@ -144,12 +152,12 @@ const ECHO_CHOIR_TO_C = repeat(RIGHT, 6);
 const ECHO_CHOIR_SOLVE = [...repeat(WAIT, 5), ...repeat(RIGHT, 9)];
 
 test('reference levels compile with the documented layout and gate wiring', () => {
-  assert.equal(RAW_LEVELS.length, 4);
-  assert.equal(LEVELS.length, 4);
+  assert.equal(RAW_LEVELS.length, 25);
+  assert.equal(LEVELS.length, 25);
   assert.ok(Object.isFrozen(RAW_LEVELS));
   assert.ok(Object.isFrozen(LEVELS));
 
-  const [level1, level2, level3] = LEVELS;
+  const [level1, level2, level3] = ORIGINAL_FOUR;
 
   assert.deepEqual([level1.cols, level1.rows], [13, 9]);
   assert.deepEqual(level1.spawn, { x: 1, y: 1 });
@@ -235,7 +243,7 @@ test('reference levels compile with the documented layout and gate wiring', () =
 });
 
 test('The Echo Choir compiles with bells, melody, and a melody gate', () => {
-  const level = LEVELS[3];
+  const level = byId('echo-choir');
 
   assert.equal(level.id, 'echo-choir');
   assert.equal(level.title, 'The Echo Choir');
@@ -337,7 +345,7 @@ test('compileLevel rejects malformed maps and invalid gate wiring', () => {
 });
 
 test('createAttempt creates independent actor positions and unlatched switches', () => {
-  const level = LEVELS[2];
+  const level = byId('lantern-grove');
   const sim = createAttempt(level, 3);
 
   assert.equal(sim.tick, 0);
@@ -599,7 +607,7 @@ test('a gate that closes under an actor lets the actor leave but blocks re-entry
 });
 
 test('multi-plate gates require every plate at once; two actors on one plate are not enough', () => {
-  const level = LEVELS[1];
+  const level = byId('two-hands');
 
   let world = deriveWorld(level, {
     tick: 0,
@@ -926,7 +934,7 @@ test('rewind clears melody progress and closes the gate while keeping echoes', (
 });
 
 test('The Echo Choir solution uses one echo and finishes on turn 14', () => {
-  const controller = new GameController([LEVELS[3]]);
+  const controller = new GameController([byId('echo-choir')]);
   controller.startGame();
   assert.equal(controller.level.id, 'echo-choir');
 
@@ -953,11 +961,11 @@ test('The Echo Choir solution uses one echo and finishes on turn 14', () => {
 });
 
 test('the Echo Choir corridor cannot be solved by the player alone', () => {
-  assert.equal(playerAloneCanSolve(LEVELS[3]), false);
+  assert.equal(playerAloneCanSolve(byId('echo-choir')), false);
 });
 
 test('Level 1 reference solution completes on tick 16 and unlocks the next level', () => {
-  const controller = new GameController(LEVELS);
+  const controller = new GameController(ORIGINAL_FOUR);
   controller.startGame();
   assert.equal(controller.level.id, 'first-echo');
 
@@ -999,7 +1007,7 @@ test('Level 1 reference solution completes on tick 16 and unlocks the next level
 });
 
 test('Level 2 reference solution requires two echoes and completes on tick 16', () => {
-  const controller = new GameController([LEVELS[1]]);
+  const controller = new GameController([byId('two-hands')]);
   controller.startGame();
   assert.equal(controller.level.id, 'two-hands');
 
@@ -1036,7 +1044,7 @@ test('Level 2 reference solution requires two echoes and completes on tick 16', 
 });
 
 test('Level 3 reference solution needs three echoes and completes on tick 31', () => {
-  const controller = new GameController([LEVELS[2]]);
+  const controller = new GameController([byId('lantern-grove')]);
   controller.startGame();
   assert.equal(controller.level.id, 'lantern-grove');
 
@@ -1107,7 +1115,7 @@ test('extra junk echoes do not block or invalidate the Level 1 solution', () => 
 });
 
 test('campaign flow: completion, replay, reset guards, and defensive getters', () => {
-  const controller = new GameController(LEVELS);
+  const controller = new GameController(ORIGINAL_FOUR);
   controller.startGame();
 
   playAll(controller, L1_TO_PLATE);
@@ -1175,7 +1183,7 @@ test('campaign flow: completion, replay, reset guards, and defensive getters', (
 });
 
 test('pause, resume, restart room, level select, and return to title keep state coherent', () => {
-  const controller = new GameController(LEVELS);
+  const controller = new GameController(ORIGINAL_FOUR);
   controller.startGame();
 
   playAll(controller, [RIGHT, RIGHT]);
@@ -1281,7 +1289,7 @@ test('identical command scripts produce identical state histories', () => {
   ];
 
   const run = () => {
-    const controller = new GameController([LEVELS[1]]);
+    const controller = new GameController([byId('two-hands')]);
     controller.startGame();
     const history = [];
 
