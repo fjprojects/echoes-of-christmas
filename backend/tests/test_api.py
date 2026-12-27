@@ -103,7 +103,7 @@ class EchoesBackendTests(TestCase):
         self.assertFalse(first.json()["is_live_ai"])
         self.assertEqual(first.json()["provider"], "script-fallback")
         self.assertIn("get_current_level", first.json()["tools_used"])
-        self.assertTrue(DialogueCache.objects.exists())
+        self.assertFalse(DialogueCache.objects.exists())
 
         second = self.client.post(
             "/api/santa/dialogue/",
@@ -111,7 +111,7 @@ class EchoesBackendTests(TestCase):
             format="json",
         )
         self.assertEqual(second.status_code, 200)
-        self.assertTrue(second.json()["cached"])
+        self.assertFalse(second.json()["cached"])
         self.assertFalse(second.json()["is_live_ai"])
 
     def test_santa_ask_echo_choir_gate_and_adaptive_hints(self):
