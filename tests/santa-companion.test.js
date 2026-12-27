@@ -594,7 +594,7 @@ test('santa.speak plays prerecorded clip only when text matches, never for misma
     assert.equal(santa.getVoiceStatus(), 'recorded');
 
     // 2. Exact level intro plays its registered MP3
-    santa.speak(SANTA_SCRIPTS['first-echo'].intro, 'intro:first-echo', { force: true });
+    santa.speak(SANTA_LEVEL_INTROS['first-echo'].text, 'intro:first-echo', { force: true });
     assert.equal(playedUrls.at(-1), './audio/santa/first-echo-intro.mp3');
     assert.equal(santa.getVoiceStatus(), 'recorded');
 

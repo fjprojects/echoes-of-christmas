@@ -234,6 +234,36 @@ function normalizeVoiceText(text) {
   return String(text ?? '').replace(/\s+/g, ' ').trim();
 }
 
+export function normalizeDialogueForClipMatch(text) {
+  return String(text ?? '')
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/[\u201C\u201D]/g, '"')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function getExpectedClipText(clipKey) {
+  if (!clipKey || typeof clipKey !== 'string') return '';
+  if (clipKey === 'greeting:ho-ho-ho') return 'Ho ho ho!';
+  if (clipKey === 'title:intro') return SANTA_SCRIPTS.title.intro;
+  if (clipKey === 'campaignVictory:victory') return SANTA_SCRIPTS.victory.victory;
+
+  const parts = clipKey.split(':');
+  const [type, key, progressTag] = parts;
+  if (!type || !key) return '';
+  return getFallbackDialogue({
+    levelId: key,
+    type,
+    progressTag: progressTag || '',
+  });
+}
+
+export function doesClipMatchText(clipKey, displayedText) {
+  const expected = normalizeDialogueForClipMatch(getExpectedClipText(clipKey));
+  const actual = normalizeDialogueForClipMatch(displayedText);
+  return Boolean(expected && actual && expected === actual);
+}
+
 const LEVEL_ORDER = CAMPAIGN_MANIFEST.map((lvl) => lvl.id);
 
 export function resolveLevelKey(levelId, levelIndex = 0) {
