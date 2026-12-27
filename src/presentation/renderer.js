@@ -148,7 +148,6 @@ export function controllerToPresentationState(controller) {
   const recording = Array.isArray(controller.recording) ? controller.recording : [];
   const canRewind = screen === 'playing' && recording.length > 0;
   const manifestMeta = level?.id ? LEVEL_BY_ID[level.id] : null;
-
   const hazards = getHazardState(level.hazards || [], tick ?? sim.tick ?? 0);
 
   return {
@@ -333,13 +332,11 @@ function normalizeState(raw) {
     };
   });
 
-  const hazards = getHazardState(level.hazards || [], tick ?? sim.tick ?? 0);
-
   return {
     screen,
-    lives: Number.isInteger(sim.lives) ? sim.lives : 5,
-    maxLives: Number.isInteger(sim.maxLives) ? sim.maxLives : 5,
-    hazards,
+    lives: Number.isInteger(raw.lives) ? raw.lives : 5,
+    maxLives: Number.isInteger(raw.maxLives) ? raw.maxLives : 5,
+    hazards: Array.isArray(raw.hazards) ? raw.hazards : [],
     levelIndex: raw.levelIndex ?? 0,
     treeTier: raw.treeTier ?? (screen === 'victory' ? 3 : raw.levelIndex ?? 0),
     gridWidth,
