@@ -36,6 +36,7 @@ import { createEffects } from './effects.js';
 import { getSantaPose } from './santa.js';
 
 import { LEVEL_BY_ID } from '../game/campaignManifest.js';
+import { getHazardState } from '../game/simulation.js';
 
 const PHASE_TO_SCREEN = Object.freeze({
   title: 'title',
@@ -45,6 +46,7 @@ const PHASE_TO_SCREEN = Object.freeze({
   complete: 'victory',
   levelComplete: 'levelComplete',
   victory: 'victory',
+  failed: 'failed',
 });
 
 /**
@@ -147,8 +149,13 @@ export function controllerToPresentationState(controller) {
   const canRewind = screen === 'playing' && recording.length > 0;
   const manifestMeta = level?.id ? LEVEL_BY_ID[level.id] : null;
 
+  const hazards = getHazardState(level.hazards || [], tick ?? sim.tick ?? 0);
+
   return {
     screen,
+    lives: Number.isInteger(sim.lives) ? sim.lives : 5,
+    maxLives: Number.isInteger(sim.maxLives) ? sim.maxLives : 5,
+    hazards,
     levelIndex: levelIndex ?? 0,
     levelId: level.id,
     levelName: level.title,
@@ -326,8 +333,13 @@ function normalizeState(raw) {
     };
   });
 
+  const hazards = getHazardState(level.hazards || [], tick ?? sim.tick ?? 0);
+
   return {
     screen,
+    lives: Number.isInteger(sim.lives) ? sim.lives : 5,
+    maxLives: Number.isInteger(sim.maxLives) ? sim.maxLives : 5,
+    hazards,
     levelIndex: raw.levelIndex ?? 0,
     treeTier: raw.treeTier ?? (screen === 'victory' ? 3 : raw.levelIndex ?? 0),
     gridWidth,
@@ -1032,6 +1044,27 @@ export function createRenderer(canvas, options = {}) {
       });
     }
 
+    // 3d. Upcoming ice-ball danger warnings (1 turn ahead)
+    for (const h of state.hazards || []) {
+      if (!h.willMoveNextTurn) continue;
+      const wx = offsetX + h.nextX * tileSize;
+      const wy = offsetY + h.nextY * tileSize;
+      const pulse = reducedMotion ? 0.55 : 0.45 + 0.3 * Math.sin(elapsed * 5.2);
+      ctx.save();
+      ctx.fillStyle = `rgba(126, 224, 255, ${0.18 * pulse})`;
+      ctx.strokeStyle = `rgba(170, 240, 255, ${0.78 * pulse})`;
+      ctx.lineWidth = Math.max(1.5, tileSize * 0.045);
+      drawRoundedRect(ctx, wx + 4, wy + 4, tileSize - 8, tileSize - 8, 8);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = `rgba(224, 248, 255, ${0.88 * pulse})`;
+      ctx.font = `700 ${Math.max(10, Math.round(tileSize * 0.28))}px sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('!', wx + tileSize * 0.5, wy + tileSize * 0.5);
+      ctx.restore();
+    }
+
     // 4. Star Socket exit
     if (state.exit) {
       const ep = tileToWorld(state.exit.x, state.exit.y);
@@ -1117,6 +1150,41 @@ export function createRenderer(canvas, options = {}) {
 
     drawList.sort((a, b) => a.sortY - b.sortY);
     for (const item of drawList) item.draw();
+
+    // Rolling ice-ball hazards
+    for (const h of state.hazards || []) {
+      const hp = tileToWorld(h.x, h.y);
+      const r = tileSize * 0.33;
+      const spin = reducedMotion ? 0 : elapsed * 2.4;
+      ctx.save();
+      ctx.translate(hp.x, hp.y);
+      const glow = ctx.createRadialGradient(0, 0, r * 0.2, 0, 0, r * 1.45);
+      glow.addColorStop(0, 'rgba(165, 238, 255, 0.45)');
+      glow.addColorStop(1, 'rgba(165, 238, 255, 0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 1.45, 0, Math.PI * 2);
+      ctx.fill();
+
+      const body = ctx.createRadialGradient(-r * 0.28, -r * 0.3, r * 0.12, 0, 0, r);
+      body.addColorStop(0, '#ffffff');
+      body.addColorStop(0.5, '#b6ecff');
+      body.addColorStop(1, '#4ca6d8');
+      ctx.fillStyle = body;
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(235, 252, 255, 0.85)';
+      ctx.lineWidth = Math.max(1.2, tileSize * 0.03);
+      ctx.stroke();
+
+      ctx.rotate(spin);
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.58, 0.2, 1.8);
+      ctx.stroke();
+      ctx.restore();
+    }
   }
 
   function renderFrame() {

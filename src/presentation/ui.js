@@ -944,6 +944,11 @@ export function createGameUI(root, options = {}) {
       </div>
 
       <div class="eoc-hud-right">
+        <div class="eoc-glass eoc-lives-pill" data-role="lives-pill" aria-label="Lives remaining">
+          <span class="eoc-stat-label">Lives</span>
+          <div class="eoc-lives-hearts" data-role="lives-hearts">♥♥♥♥♥</div>
+        </div>
+
         <div class="eoc-glass eoc-stat-pill" aria-label="Turns taken">
           <span class="eoc-stat-label">Turns</span>
           <span class="eoc-stat-value" data-role="turn-count">0</span>
@@ -1062,6 +1067,7 @@ export function createGameUI(root, options = {}) {
   const elLevelTitle = root.querySelector('[data-role="level-title"]');
   const elObjective = root.querySelector('[data-role="objective"]');
   const elTurnCount = root.querySelector('[data-role="turn-count"]');
+  const elLivesHearts = root.querySelector('[data-role="lives-hearts"]');
   const elEchoCount = root.querySelector('[data-role="echo-count"]');
   const elEchoGoal = root.querySelector('[data-role="echo-goal"]');
   const elEchoPips = root.querySelector('[data-role="echo-pips"]');
@@ -1312,6 +1318,14 @@ export function createGameUI(root, options = {}) {
 
     const turnVal = Number(state.turn ?? 0);
     elTurnCount.textContent = String(turnVal);
+    if (elLivesHearts) {
+      const maxLives = Math.max(1, Number(state.maxLives ?? 5));
+      const lives = Math.max(0, Math.min(maxLives, Number(state.lives ?? maxLives)));
+      elLivesHearts.innerHTML = Array.from({ length: maxLives }, (_, i) => (
+        `<span class="eoc-heart ${i < lives ? 'is-full' : 'is-lost'}" aria-hidden="true">${i < lives ? '♥' : '♡'}</span>`
+      )).join('');
+      elLivesHearts.setAttribute('aria-label', `${lives} of ${maxLives} lives remaining`);
+    }
     if (lastTurn !== turnVal && lastTurn !== -1 && lastLevelIndex === state.levelIndex) {
       elTurnCount.classList.remove('eoc-bump');
       void elTurnCount.offsetWidth;
@@ -2328,6 +2342,24 @@ const greeting = isReturningVisitor
     `;
   }
 
+  function buildFailedOverlay() {
+    const meta = levels[state.levelIndex] || {};
+    return `
+      <div class="eoc-backdrop eoc-backdrop-celebrate">
+        <div class="eoc-dialog eoc-dialog-celebrate" role="dialog" aria-modal="true" aria-labelledby="eoc-failed-heading">
+          <p class="eoc-kicker">Out of Lives</p>
+          <h2 id="eoc-failed-heading">${escapeHtml(state.levelName || meta.name || `Level ${(state.levelIndex ?? 0) + 1}`)}</h2>
+          <p class="eoc-dialog-copy">The rolling ice balls knocked Santa back too many times. Try again with 5 fresh hearts!</p>
+          <div class="eoc-dialog-footer">
+            <button type="button" class="eoc-btn eoc-btn-primary" data-action="restart">Retry Level</button>
+            <button type="button" class="eoc-btn eoc-btn-ghost" data-action="open-levels">Select Level</button>
+            <button type="button" class="eoc-btn eoc-btn-ghost" data-action="title">Dashboard</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
   function buildVictoryOverlay() {
     const totalTurns = state.stats?.totalTurns ?? state.turn ?? 0;
     const totalEchoes = state.stats?.totalEchoes ?? (Array.isArray(state.echoes) ? state.echoes.length : 0);
@@ -2681,6 +2713,8 @@ const greeting = isReturningVisitor
       html = buildPauseOverlay();
     } else if (state.screen === 'levelComplete') {
       html = buildLevelCompleteOverlay();
+    } else if (state.screen === 'failed') {
+      html = buildFailedOverlay();
     } else if (state.screen === 'victory') {
       html = buildVictoryOverlay();
     }

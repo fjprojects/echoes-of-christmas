@@ -777,6 +777,33 @@ kbd {
   gap: 10px;
 }
 
+/* ---------- Five-Heart Lives HUD ---------- */
+.eoc-lives-pill {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 6px 12px;
+  gap: 2px;
+}
+
+.eoc-lives-hearts {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 0.96rem;
+  line-height: 1;
+}
+
+.eoc-heart.is-full {
+  color: #ff6b8b;
+  text-shadow: 0 0 8px rgba(255, 107, 139, 0.55);
+}
+
+.eoc-heart.is-lost {
+  color: rgba(206, 226, 255, 0.3);
+}
+
 /* ---------- Christmas Pyramid Level Select & 3-Star Rating ---------- */
 .eoc-campaign-summary {
   display: grid;

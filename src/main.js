@@ -234,6 +234,9 @@ function processEngineEvents(events = []) {
         audio.play('bell', { note: event.note, actor: event.actor });
         // The melodyComplete cue is played once from the synced state in audio.syncState().
         break;
+      case 'hazardHit':
+        audio.play('blocked');
+        break;
       default:
         break;
     }

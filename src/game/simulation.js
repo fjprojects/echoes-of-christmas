@@ -90,6 +90,59 @@ function readMelody(value, { knownNotes, levelId }) {
  * Every non-wall tile is walkable unless a closed gate occupies it. The outer
  * border must be walls, which keeps accidental map leaks easy to spot.
  */
+export const MAX_LIVES = 5;
+
+export function getHazardState(hazards = [], tick = 0) {
+  if (!Array.isArray(hazards) || hazards.length === 0) return [];
+  const t = Math.max(0, Number(tick) || 0);
+  return hazards.map((h) => {
+    const path = h.path;
+    const len = path.length;
+    const interval = Math.max(1, h.stepInterval || 2);
+    const phase = h.phase || 0;
+    const moveCount = Math.floor((t + phase) / interval);
+    const idx = ((moveCount % len) + len) % len;
+    const nextMoveCount = Math.floor((t + 1 + phase) / interval);
+    const nextIdx = ((nextMoveCount % len) + len) % len;
+    return {
+      id: h.id,
+      x: path[idx].x,
+      y: path[idx].y,
+      nextX: path[nextIdx].x,
+      nextY: path[nextIdx].y,
+      willMoveNextTurn: nextMoveCount > moveCount && nextIdx !== idx,
+      stepInterval: interval,
+    };
+  });
+}
+
+function readHazards(rawHazards, { walkable, rows, cols, levelId }) {
+  if (rawHazards === undefined) return Object.freeze([]);
+  if (!Array.isArray(rawHazards)) {
+    throw new Error(`Level "${levelId}" hazards must be an array.`);
+  }
+  const compiled = rawHazards.map((h, i) => {
+    if (!isPlainObject(h) || !Array.isArray(h.path) || h.path.length < 2) {
+      throw new Error(`Level "${levelId}" hazard #${i} needs a path of at least 2 tiles.`);
+    }
+    const path = h.path.map((pt) => {
+      const x = Number(pt?.x);
+      const y = Number(pt?.y);
+      if (!Number.isInteger(x) || !Number.isInteger(y) || y < 0 || y >= rows || x < 0 || x >= cols || !walkable[y][x]) {
+        throw new Error(`Level "${levelId}" hazard "${h.id || i}" has non-walkable tile (${x},${y}).`);
+      }
+      return Object.freeze({ x, y });
+    });
+    return Object.freeze({
+      id: String(h.id || `ice-${i + 1}`),
+      path: Object.freeze(path),
+      stepInterval: Math.max(1, Number(h.stepInterval) || 2),
+      phase: Number.isInteger(h.phase) ? h.phase : 0,
+    });
+  });
+  return Object.freeze(compiled);
+}
+
 export function compileLevel(rawLevel) {
   if (!isPlainObject(rawLevel)) {
     throw new Error('Level definition must be an object.');
@@ -344,6 +397,13 @@ export function compileLevel(rawLevel) {
     gateAt.set(tileKey(gate.x, gate.y), gate.id);
   }
 
+  const hazards = readHazards(rawLevel.hazards, {
+    walkable,
+    rows,
+    cols,
+    levelId,
+  });
+
   return Object.freeze({
     id: levelId,
     number: rawLevel.number ?? null,
@@ -360,6 +420,7 @@ export function compileLevel(rawLevel) {
     switches: Object.freeze(switches),
     gates: Object.freeze(gates),
     melody,
+    hazards,
     plateAt,
     bellAt,
     switchAt,
@@ -373,7 +434,7 @@ export function compileLevel(rawLevel) {
  * Index 0 is always the player. Indices 1..echoCount are echoes; all actors
  * start together on the spawn tile and never block one another.
  */
-export function createAttempt(level, echoCount = 0) {
+export function createAttempt(level, echoCount = 0, lives = MAX_LIVES) {
   if (!Number.isInteger(echoCount) || echoCount < 0) {
     throw new RangeError('echoCount must be a non-negative integer.');
   }
@@ -387,11 +448,16 @@ export function createAttempt(level, echoCount = 0) {
     latches[entry.id] = false;
   }
 
+  const safeLives = Math.max(0, Math.min(MAX_LIVES, Number.isInteger(lives) ? lives : MAX_LIVES));
+
   return Object.freeze({
     tick: 0,
     positions: Object.freeze(positions),
     latches: Object.freeze(latches),
     melodyProgress: 0,
+    lives: safeLives,
+    maxLives: MAX_LIVES,
+    lastSafePos: Object.freeze({ x: level.spawn.x, y: level.spawn.y }),
   });
 }
 
@@ -619,11 +685,37 @@ export function step(level, sim, intents) {
     }
   }
 
+  let nextLives = Number.isInteger(sim.lives) ? sim.lives : MAX_LIVES;
+  let nextLastSafePos = sim.lastSafePos || Object.freeze({ x: level.spawn.x, y: level.spawn.y });
+  let hitHazard = null;
+
+  if (Array.isArray(level.hazards) && level.hazards.length > 0) {
+    const hazardsAfter = getHazardState(level.hazards, sim.tick + 1);
+    const playerPos = nextPositions[0];
+    hitHazard = hazardsAfter.find((h) => h.x === playerPos.x && h.y === playerPos.y) || null;
+    if (hitHazard) {
+      nextLives = Math.max(0, nextLives - 1);
+      nextPositions[0] = nextLastSafePos;
+      events.push({
+        type: 'hazardHit',
+        hazardId: hitHazard.id,
+        x: hitHazard.x,
+        y: hitHazard.y,
+        lives: nextLives,
+      });
+    } else {
+      nextLastSafePos = Object.freeze({ x: playerPos.x, y: playerPos.y });
+    }
+  }
+
   const nextSim = Object.freeze({
     tick: sim.tick + 1,
     positions: Object.freeze(nextPositions),
     latches: Object.freeze(nextLatches),
     melodyProgress: nextMelodyProgress,
+    lives: nextLives,
+    maxLives: MAX_LIVES,
+    lastSafePos: nextLastSafePos,
   });
   const afterWorld = deriveWorld(level, nextSim);
 
@@ -652,7 +744,7 @@ export function step(level, sim, intents) {
   }
 
   const player = nextSim.positions[0];
-  const solved = player.x === level.goal.x && player.y === level.goal.y;
+  const solved = !hitHazard && nextLives > 0 && player.x === level.goal.x && player.y === level.goal.y;
   if (solved) {
     events.push({ type: 'solved' });
   }

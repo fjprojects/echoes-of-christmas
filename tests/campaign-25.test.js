@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 
 import { CAMPAIGN_MANIFEST, CHAPTERS, LEVELS, RAW_LEVELS } from '../src/game/levels.js';
 import { GameController, PHASES } from '../src/game/gameController.js';
-import { createAttempt, step } from '../src/game/simulation.js';
+import { compileLevel, createAttempt, getHazardState, step } from '../src/game/simulation.js';
 import { ACTIONS } from '../src/game/actions.js';
 import {
   PYRAMID_ROW_COUNTS,
@@ -204,6 +204,71 @@ test('three-star calculation, summary totals, and non-downgrading persistence wo
   assert.equal(summary.totalLevels, 25);
   assert.equal(summary.totalStars, 5);
   assert.equal(summary.maxStars, 75);
+});
+
+test('five lives, rolling ice-ball warnings, collision knockback, retry, and pause/resume work deterministically', () => {
+  // Levels 1-5 have 0 hazards
+  for (let i = 0; i < 5; i += 1) {
+    assert.equal(LEVELS[i].hazards.length, 0, `Level ${i + 1} should have no hazards`);
+  }
+
+  // Deterministic hazard fixture: ice ball patrols (2,1) <-> (3,1) with stepInterval 1
+  const hazardLevel = compileLevel({
+    id: 'hazard-test',
+    number: 99,
+    title: 'Hazard Test',
+    map: [
+      '#######',
+      '#S...T#',
+      '#######',
+    ],
+    gateRules: {},
+    hazards: [{ id: 'ice-1', path: [{ x: 2, y: 1 }, { x: 3, y: 1 }], stepInterval: 1, phase: 0 }],
+  });
+
+  const ctrl = new GameController([hazardLevel]);
+  ctrl.startGame();
+  assert.equal(ctrl.lives, 5);
+  assert.equal(ctrl.maxLives, 5);
+
+  // Warning appears 1 turn before movement
+  const h0 = getHazardState(hazardLevel.hazards, 0)[0];
+  assert.deepEqual({ x: h0.x, y: h0.y }, { x: 2, y: 1 });
+  assert.equal(h0.willMoveNextTurn, true);
+  assert.deepEqual({ x: h0.nextX, y: h0.nextY }, { x: 3, y: 1 });
+
+  // Move right onto (2,1) on tick 1 -> ice ball moves to (3,1), no collision
+  const r1 = ctrl.handleAction(ACTIONS.RIGHT);
+  assert.equal(r1.accepted, true);
+  assert.equal(ctrl.lives, 5);
+  assert.deepEqual(ctrl.sim.positions[0], { x: 2, y: 1 });
+
+  // Pause & resume preserve remaining lives
+  ctrl.pause();
+  assert.equal(ctrl.lives, 5);
+  ctrl.resume();
+  assert.equal(ctrl.lives, 5);
+
+  // Wait on (2,1) while ice ball moves back to (2,1) -> collision!
+  const r2 = ctrl.handleAction(ACTIONS.WAIT);
+  assert.equal(r2.accepted, true);
+  assert.equal(ctrl.lives, 4);
+
+  // Trigger 4 more collisions -> 0 lives -> PHASES.FAILED
+  for (let hit = 0; hit < 4; hit += 1) {
+    // Wait until hazard hits (2,1) every 2 turns
+    while (ctrl.lives > 4 - (hit + 1) && ctrl.phase === PHASES.PLAYING) {
+      ctrl.handleAction(ACTIONS.WAIT);
+    }
+  }
+  assert.equal(ctrl.lives, 0);
+  assert.equal(ctrl.phase, PHASES.FAILED);
+
+  // Retry resets lives to 5 and returns to PHASES.PLAYING
+  const retry = ctrl.restartRoom();
+  assert.equal(retry.accepted, true);
+  assert.equal(ctrl.phase, PHASES.PLAYING);
+  assert.equal(ctrl.lives, 5);
 });
 
 test('resolveContinueLevelIndex targets the next incomplete level after completing Level 1', () => {

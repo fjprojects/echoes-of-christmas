@@ -12,6 +12,7 @@ export const PHASES = Object.freeze({
   PLAYING: 'playing',
   PAUSED: 'paused',
   SOLVED: 'solved',
+  FAILED: 'failed',
   COMPLETE: 'complete',
 });
 
@@ -53,6 +54,14 @@ export class GameController {
 
   get sim() {
     return this.#sim;
+  }
+
+  get lives() {
+    return this.#sim.lives ?? 5;
+  }
+
+  get maxLives() {
+    return this.#sim.maxLives ?? 5;
   }
 
   /** Derived plates, latches, and gates for the current simulation state. */
@@ -122,7 +131,8 @@ export class GameController {
     if (
       this.#phase !== PHASES.PLAYING &&
       this.#phase !== PHASES.PAUSED &&
-      this.#phase !== PHASES.SOLVED
+      this.#phase !== PHASES.SOLVED &&
+      this.#phase !== PHASES.FAILED
     ) {
       return { accepted: false, reason: 'not-in-level', events: [] };
     }
@@ -206,6 +216,8 @@ export class GameController {
 
     if (result.solved) {
       this.#phase = PHASES.SOLVED;
+    } else if ((result.sim.lives ?? 5) <= 0) {
+      this.#phase = PHASES.FAILED;
     }
 
     return {
@@ -230,7 +242,7 @@ export class GameController {
 
     this.#echoLogs.push(Object.freeze(this.#recording.slice()));
     this.#recording = [];
-    this.#sim = createAttempt(this.level, this.#echoLogs.length);
+    this.#sim = createAttempt(this.level, this.#echoLogs.length, this.#sim.lives);
 
     return {
       accepted: true,
