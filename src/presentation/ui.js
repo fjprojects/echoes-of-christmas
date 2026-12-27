@@ -1204,9 +1204,9 @@ export function createGameUI(root, options = {}) {
     return { provider: p, isLiveAi: false, source: 'script', label: 'Saved Hint' };
   }
 
-  function renderSourceBadgeMarkup(meta, role) {
-    const safeMeta = meta && meta.label ? meta : buildSourceMeta('script-fallback', false);
-    return `<span class="eoc-source-badge" data-role="${escapeHtml(role)}" data-source="${safeMeta.source === 'ai' ? 'ai' : 'script'}">${escapeHtml(safeMeta.label)}</span>`;
+  function renderSourceBadgeMarkup(_meta, _role) {
+    // Public dialogue cards show a clean SANTA heading without technical AI/provider badges.
+    return '';
   }
 
   function getVoiceDisplay() {

@@ -120,19 +120,19 @@ class SantaDialogueView(APIView):
 
         if cacheable:
             cached_mem = cache.get(cache_key)
-            if cached_mem:
+            if cached_mem and _live_ai_flag(str(cached_mem.get("provider", ""))):
                 cached_mem["cached"] = True
-                cached_mem["is_live_ai"] = _live_ai_flag(str(cached_mem.get("provider", "")))
+                cached_mem["is_live_ai"] = True
                 return Response(cached_mem)
             db_hit = DialogueCache.objects.filter(cache_key=cache_key).first()
-            if db_hit:
+            if db_hit and _live_ai_flag(db_hit.provider):
                 db_hit.hit_count += 1
                 db_hit.save(update_fields=["hit_count", "updated_at"])
                 payload = {
                     "text": db_hit.text,
                     "mood": db_hit.mood,
                     "provider": db_hit.provider,
-                    "is_live_ai": _live_ai_flag(db_hit.provider),
+                    "is_live_ai": True,
                     "cached": True,
                     "guidance_level": req.guidance_mode,
                     "tools_used": [],
@@ -146,7 +146,7 @@ class SantaDialogueView(APIView):
         result = run_santa_agent(req, history=history)
         payload = result.model_dump()
 
-        if cacheable:
+        if cacheable and _live_ai_flag(str(payload.get("provider", ""))):
             cache.set(cache_key, payload, timeout=300)
             DialogueCache.objects.update_or_create(
                 cache_key=cache_key,
