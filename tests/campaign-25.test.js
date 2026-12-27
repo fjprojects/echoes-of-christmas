@@ -5,7 +5,7 @@ import { CAMPAIGN_MANIFEST, CHAPTERS, LEVELS, RAW_LEVELS } from '../src/game/lev
 import { GameController, PHASES } from '../src/game/gameController.js';
 import { createAttempt, step } from '../src/game/simulation.js';
 import { ACTIONS } from '../src/game/actions.js';
-import { computeUnlockedLevelIds, migrateSavedProgress } from '../src/presentation/ui.js';
+import { computeUnlockedLevelIds, migrateSavedProgress, resolveContinueLevelIndex } from '../src/presentation/ui.js';
 
 function isSoloSolvable(level) {
   const start = createAttempt(level, 0);
@@ -135,4 +135,45 @@ test('progressive unlocking unlocks next level only after completing prerequisit
   );
   assert.ok(afterCh1.includes('two-hands'), 'finishing chapter 1 unlocks chapter 2 opener');
   assert.equal(afterCh1.includes('lantern-grove'), false);
+});
+
+test('resolveContinueLevelIndex targets the next incomplete level after completing Level 1', () => {
+  const target = resolveContinueLevelIndex(LEVELS, {
+    levelIndex: 0,
+    completedLevels: ['first-echo'],
+    unlockedLevelIds: ['first-echo', 'frosty-detour'],
+  });
+  assert.equal(target, 1, 'Level 1 done: Continue should target Level 2 (frosty-detour)');
+});
+
+test('resolveContinueLevelIndex targets the next incomplete level after completing Level 2', () => {
+  const target = resolveContinueLevelIndex(LEVELS, {
+    levelIndex: 1,
+    completedLevels: ['first-echo', 'frosty-detour'],
+    unlockedLevelIds: ['first-echo', 'frosty-detour', 'patient-step'],
+  });
+  assert.equal(target, 2, 'Level 2 done: Continue should target Level 3 (patient-step)');
+});
+
+test('resolveContinueLevelIndex targets the next unlocked incomplete level after completing Level 5', () => {
+  const target = resolveContinueLevelIndex(LEVELS, {
+    levelIndex: 4,
+    completedLevels: CHAPTERS[0].levelIds,
+    unlockedLevelIds: computeUnlockedLevelIds(LEVELS, CHAPTERS[0].levelIds, []),
+  });
+  assert.equal(target, 5, 'Level 5 done: Continue should target Level 6 (two-hands)');
+});
+
+test('resolveContinueLevelIndex restores an unlocked selected level that is still incomplete', () => {
+  const target = resolveContinueLevelIndex(LEVELS, {
+    levelIndex: 5,
+    completedLevels: [],
+    unlockedLevelIds: ['first-echo'],
+  });
+  assert.equal(target, 5, 'incomplete selected level: Continue restores the selected level');
+});
+
+test('resolveContinueLevelIndex falls back to level one when there is no saved progress', () => {
+  assert.equal(resolveContinueLevelIndex(LEVELS, null), 0);
+  assert.equal(resolveContinueLevelIndex(LEVELS, undefined), 0);
 });

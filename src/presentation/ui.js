@@ -65,6 +65,38 @@ export function computeUnlockedLevelIds(levels = [], completedIds = [], extraUnl
   return [...unlocked];
 }
 
+/**
+ * Resolve the level the Dashboard Continue button should resume.
+ *
+ * The saved `levelIndex` is restored when it still points at an incomplete
+ * level (e.g. the player selected an unlocked room and exited). If the saved
+ * level is already complete (for example after refreshing from the
+ * level-complete screen without advancing), Continue moves on to the next
+ * unlocked incomplete level instead of replaying a finished room.
+ */
+export function resolveContinueLevelIndex(levels = [], savedProgress = null) {
+  if (!Array.isArray(levels) || levels.length === 0 || !savedProgress) return 0;
+  const savedIndex = Number.isInteger(savedProgress.levelIndex) ? savedProgress.levelIndex : 0;
+  const target = savedIndex >= 0 && savedIndex < levels.length ? savedIndex : 0;
+  const completed = new Set(Array.isArray(savedProgress.completedLevels) ? savedProgress.completedLevels : []);
+  const savedId = levels[target]?.id;
+  if (savedId && completed.has(savedId)) {
+    const unlocked = new Set(
+      computeUnlockedLevelIds(
+        levels,
+        [...completed],
+        Array.isArray(savedProgress.unlockedLevelIds) ? savedProgress.unlockedLevelIds : [],
+      ),
+    );
+    for (let i = target + 1; i < levels.length; i += 1) {
+      const id = levels[i]?.id;
+      if (id && unlocked.has(id) && !completed.has(id)) return i;
+    }
+    return target;
+  }
+  return target;
+}
+
 export function migrateSavedProgress(parsed, levels = []) {
   if (!parsed || typeof parsed !== 'object') return null;
 
@@ -680,6 +712,7 @@ export function createGameUI(root, options = {}) {
   let reducedMotion = loadReducedMotionPref();
   applyReducedMotionPref(reducedMotion);
   let savedProgress = loadSavedProgress(levels);
+  const getContinueLevelIndex = () => resolveContinueLevelIndex(levels, savedProgress);
   let expandedChapterId = null;
   let muted = !!options.muted;
   let musicMuted = Boolean(options.musicMuted ?? getActiveAudio()?.isMusicMuted?.() ?? false);
@@ -1638,7 +1671,7 @@ export function createGameUI(root, options = {}) {
   }
 
   function buildPlayChoiceOverlay() {
-    const lvlNum = Math.min(levels.length || 4, (savedProgress?.levelIndex ?? 0) + 1);
+    const lvlNum = Math.min(levels.length || 4, getContinueLevelIndex() + 1);
     const savedName = savedProgress?.levelName || levels[savedProgress?.levelIndex ?? 0]?.name || `Level ${lvlNum}`;
     return `
       <div class="eoc-backdrop" data-action="close-modal">
@@ -1713,7 +1746,7 @@ export function createGameUI(root, options = {}) {
 
     const hasSave = Boolean(savedProgress);
     const savedLvlNum = hasSave
-      ? Math.max(1, Math.min(levels.length || 4, (savedProgress.levelIndex ?? 0) + 1))
+      ? Math.max(1, Math.min(levels.length || 4, getContinueLevelIndex() + 1))
       : 1;
     const defaultTitleStory = santa.getFallbackDialogue?.({ type: 'title' })
       || 'Ho ho — oh dear! Mistlewick’s Great Everlight went dark tonight, and the whole village is cold. Only your glowing echoes can help me light it again. Ready to lend a hand?';
@@ -3032,7 +3065,7 @@ export function createGameUI(root, options = {}) {
         applySantaAvatarPose('happy');
         modalView = null;
         clearCopyFeedback();
-        callbacks.onSelectLevel(savedProgress.levelIndex ?? 0);
+        callbacks.onSelectLevel(getContinueLevelIndex());
         break;
       case 'ask-restart-game':
         hideWelcomeBubbleImmediately();
