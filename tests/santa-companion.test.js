@@ -27,6 +27,7 @@ import {
   resolveApiBaseUrl,
 } from '../src/presentation/api.js';
 import { CAMPAIGN_MANIFEST, LEVEL_BY_ID } from '../src/game/campaignManifest.js';
+import { SANTA_LEVEL_INTROS } from '../src/presentation/santaLevelIntros.js';
 
 function jsonResponse(data, { ok = true, status = 200, headers = {} } = {}) {
   return {
@@ -143,7 +144,7 @@ test('buildDialoguePayload carries live state, guidance mode, and trimmed recent
 
 test('getFallbackDialogue uses real manifest facts for generated campaign levels', () => {
   const frosty = LEVEL_BY_ID['frosty-detour'];
-  assert.equal(getFallbackDialogue({ levelId: 'frosty-detour', type: 'intro' }), frosty.santaIntro);
+  assert.equal(getFallbackDialogue({ levelId: 'frosty-detour', type: 'intro' }), SANTA_LEVEL_INTROS['frosty-detour'].text);
   assert.equal(getFallbackDialogue({ levelId: 'frosty-detour', type: 'hint' }), frosty.hint);
   assert.match(getFallbackDialogue({ levelId: 'frosty-detour', type: 'victory' }), /Frosty Detour/);
   assert.match(
@@ -527,7 +528,7 @@ test('santa storyteller reports provider/source for live AI and saved fallbacks,
   assert.equal(fallbackResult.provider, 'script-fallback');
   assert.equal(fallbackResult.isLiveAi, false);
   assert.equal(fallbackResult.source, 'script');
-  assert.equal(fallbackResult.text, LEVEL_BY_ID['reverse-hymn'].santaIntro);
+  assert.equal(fallbackResult.text, SANTA_LEVEL_INTROS['reverse-hymn'].text);
   assert.equal(fallbackResult.mood, 'warm');
 
   fallback.skip();

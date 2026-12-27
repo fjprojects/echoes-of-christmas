@@ -10,7 +10,12 @@
 
 import { getActiveAudio } from './audio.js';
 import { createBackendClient } from './api.js';
-import { createSantaStoryteller, describeProvider, getSantaPose, setSantaPose } from './santa.js';
+import {
+  createSantaStoryteller,
+  describeProvider,
+  getSantaPose,
+  setSantaPose,
+} from './santa.js';
 import {
   BUILD_ID,
   PROTOTYPE_ID,
@@ -42,6 +47,28 @@ function saveHasVisited() {
 }
 
 const LEGACY_FOUR_LEVEL_IDS = ['first-echo', 'two-hands', 'lantern-grove', 'echo-choir'];
+
+/**
+ * Decides which opening Santa line the current screen transition needs.
+ * Title dialogue fires once per dashboard entry; level intros fire once per
+ * level entry and never repeat on a plain UI rerender.
+ */
+export function getSantaOpeningCue({
+  screen,
+  prevScreen,
+  levelIndex,
+  spokenTitle = false,
+  lastIntroLevel = -1,
+} = {}) {
+  if (screen === 'title') return spokenTitle ? null : 'title';
+  if (screen === 'playing') {
+    const resumedFromPause = prevScreen === 'paused' && lastIntroLevel === levelIndex;
+    if (!resumedFromPause && (prevScreen !== 'playing' || lastIntroLevel !== levelIndex)) {
+      return 'intro';
+    }
+  }
+  return null;
+}
 
 export function computeUnlockedLevelIds(levels = [], completedIds = [], extraUnlockedIds = []) {
   const completed = new Set(completedIds.filter((id) => typeof id === 'string'));
@@ -769,6 +796,8 @@ export function createGameUI(root, options = {}) {
   let welcomeBubbleState = 'hidden'; // 'hidden' | 'showing' | 'fading'
   let welcomeFadeTimer = null;
   let welcomeHideTimer = null;
+  let welcomeBubbleShownAt = 0;
+  let welcomeBubbleMinShowMs = 3600;
   let santaChatOpen = false;
   let santaGuidanceMode = 'normal';
   let santaSuggestedMode = null;
@@ -1413,6 +1442,7 @@ export function createGameUI(root, options = {}) {
     poseDurationMs = 3600,
     force = false,
     mood = '',
+    scriptOnly = false,
   } = {}) {
     const token = ++santaLineToken;
     const fullContext = buildDialogueContext(context);
@@ -1451,21 +1481,25 @@ export function createGameUI(root, options = {}) {
       if (spoke || !autoSpeak || !result || result.skipped) return;
       spoke = true;
       if (muted || santa.isVoiceMuted()) return;
+      const isIntroRecording = result.type === 'title' || result.type === 'intro';
       santa.speak(result.text, result.clipKey, {
         force,
         mood: result.mood || mood || fallbackMood,
+        localOnly: isIntroRecording,
       });
     };
 
     Promise.resolve(santa.requestDialogue(fullContext, (result) => {
       // Show subtitles immediately (saved script first, then the live AI update).
-      // Voice waits for the final result so speech and subtitles never disagree.
+      // Script-only title/intro lines speak right away so the click that opened
+      // them still counts as the user gesture for browser autoplay rules.
       applyResult(result);
-    }, { force })).then((finalResult) => {
+      if (scriptOnly) speakOnce(result);
+    }, { force, scriptOnly })).then((finalResult) => {
       if (token !== santaLineToken) return;
       if (!finalResult || finalResult.skipped) return;
       applyResult(finalResult);
-      speakOnce(finalResult);
+      if (!scriptOnly) speakOnce(finalResult);
     });
   }
 
@@ -1530,6 +1564,7 @@ export function createGameUI(root, options = {}) {
   function hideWelcomeBubbleImmediately() {
     clearWelcomeBubbleTimers();
     welcomeBubbleState = 'hidden';
+    santa.stopSpeaking?.();
     const bubble = elOverlayHost.querySelector('[data-role="santa-welcome-bubble"]');
     if (bubble) {
       bubble.hidden = true;
@@ -1537,16 +1572,32 @@ export function createGameUI(root, options = {}) {
     }
   }
 
-  function startWelcomeBubbleOnce() {
-    if (welcomeBubbleDone || state.screen !== 'title' || modalView) return;
-    welcomeBubbleDone = true;
-    welcomeBubbleState = 'showing';
-
-    const showDurationMs = reducedMotion ? 3200 : 3600;
-    const fadeDurationMs = reducedMotion ? 50 : 560;
-    clearWelcomeBubbleTimers();
+  function scheduleWelcomeFadeCheck(delayMs = 0) {
+    if (welcomeFadeTimer) {
+      window.clearTimeout(welcomeFadeTimer);
+      welcomeFadeTimer = null;
+    }
+    if (welcomeBubbleState !== 'showing') return;
     welcomeFadeTimer = window.setTimeout(() => {
       welcomeFadeTimer = null;
+      if (welcomeBubbleState !== 'showing') return;
+      // Keep the subtitle bubble and its Replay/Skip controls visible while
+      // Santa's title line is playing or waiting for a valid user gesture.
+      const titleVoiceBusy = Boolean(
+        santa.isSpeaking?.()
+        || santa.hasPendingAutoSpeak?.()
+        || santa.getVoiceStatus?.() === 'loading',
+      );
+      if (titleVoiceBusy) {
+        scheduleWelcomeFadeCheck(200);
+        return;
+      }
+      const elapsed = Date.now() - welcomeBubbleShownAt;
+      const remaining = Math.max(0, welcomeBubbleMinShowMs - elapsed);
+      if (remaining > 0) {
+        scheduleWelcomeFadeCheck(remaining);
+        return;
+      }
       welcomeBubbleState = 'fading';
       const bubble = elOverlayHost.querySelector('[data-role="santa-welcome-bubble"]');
       if (bubble) {
@@ -1555,8 +1606,18 @@ export function createGameUI(root, options = {}) {
       welcomeHideTimer = window.setTimeout(() => {
         welcomeHideTimer = null;
         hideWelcomeBubbleImmediately();
-      }, fadeDurationMs);
-    }, showDurationMs);
+      }, reducedMotion ? 50 : 560);
+    }, Math.max(0, delayMs));
+  }
+
+  function startWelcomeBubbleOnce() {
+    if (welcomeBubbleDone || state.screen !== 'title' || modalView) return;
+    welcomeBubbleDone = true;
+    welcomeBubbleState = 'showing';
+    welcomeBubbleShownAt = Date.now();
+    welcomeBubbleMinShowMs = reducedMotion ? 3200 : 3600;
+    clearWelcomeBubbleTimers();
+    scheduleWelcomeFadeCheck(welcomeBubbleMinShowMs);
   }
 
   function buildAudioSettingsOverlay() {
@@ -1778,14 +1839,10 @@ export function createGameUI(root, options = {}) {
     const savedLvlNum = hasSave && !campaignComplete
       ? Math.max(1, Math.min(levels.length || 4, getContinueLevelIndex() + 1))
       : 1;
-    const defaultTitleStory = santa.getFallbackDialogue?.({ type: 'title' })
-      || 'Ho ho — oh dear! Mistlewick’s Great Everlight went dark tonight, and the whole village is cold. Only your glowing echoes can help me light it again. Ready to lend a hand?';
-    const greeting = (santaText && santa.getCurrentClipKey?.() === 'title:intro')
-      ? santaText
-      : defaultTitleStory;
-    const bubbleText = isReturningVisitor
-      ? 'Ho ho ho! Welcome back! Let’s relight the Great Everlight.'
-      : 'Ho ho ho! The Great Everlight went dark. Let’s relight it together!';
+const greeting = isReturningVisitor
+      ? 'Welcome back! Mistlewick’s Great Everlight is still dark — your echoes can help light it again.'
+      : 'Mistlewick’s Great Everlight went dark tonight. Only your glowing echoes can help me light it again.';
+    const bubbleText = santa.getFallbackDialogue({ type: 'title' }) || greeting;
     const musicOn = !muted && !musicMuted;
 
     if (!modalView) {
@@ -1820,6 +1877,10 @@ export function createGameUI(root, options = {}) {
         <div class="${bubbleClasses}" data-role="santa-welcome-bubble" role="status" aria-live="polite" ${bubbleVisible ? '' : 'hidden'}>
           <span class="eoc-welcome-speaker">Santa</span>
           <p>${escapeHtml(bubbleText)}</p>
+          <div class="eoc-welcome-controls" role="group" aria-label="Santa welcome audio">
+            <button type="button" class="eoc-santa-btn" data-action="santa-welcome-replay" aria-label="Replay Santa welcome">Replay</button>
+            <button type="button" class="eoc-santa-btn" data-action="santa-welcome-skip" aria-label="Skip Santa welcome voice">Skip</button>
+          </div>
         </div>
 
         <div class="eoc-dash-panel">
@@ -2583,6 +2644,8 @@ export function createGameUI(root, options = {}) {
       santaLineToken += 1;
       santaVisible = false;
       santaText = '';
+      santaHasSpokenTitle = false;
+      santa.stopSpeaking?.();
       welcomeBubbleDone = false;
       welcomeBubbleState = 'hidden';
     }
@@ -2736,21 +2799,34 @@ export function createGameUI(root, options = {}) {
     }
 
     // Smart non-spammy Santa triggers: one line per screen change or milestone.
-    const enteringLevel = state.screen === 'playing'
-      && (prevScreen !== 'playing' || lastSantaLevelIntro !== state.levelIndex);
-    if (state.screen === 'title') {
-      if (!landingVisible) {
-        triggerDashboardDialogue();
-      }
-    } else if (enteringLevel) {
-      santaHasSpokenTitle = false;
-      landingVisible = false;
-      landingTransitioning = false;
+const openingCue = getSantaOpeningCue({
+      screen: state.screen,
+      prevScreen,
+      levelIndex: state.levelIndex,
+      spokenTitle: santaHasSpokenTitle,
+      lastIntroLevel: lastSantaLevelIntro,
+    });
+    if (openingCue === 'title') {
+      santaHasSpokenTitle = true;
+      showSantaLine(
+        { type: 'title' },
+        {
+          autoSpeak: true,
+          pose: 'talking',
+          poseDurationMs: 4200,
+          force: true,
+          scriptOnly: true,
+        },
+      );
+    } else if (openingCue === 'intro') {
+      // Cancel any pending dashboard welcome before the level intro begins.
       hideWelcomeBubbleImmediately();
+      santaLineToken += 1;
+      santa.stopSpeaking?.();
       lastSantaLevelIntro = state.levelIndex;
       showSantaLine(
         { type: 'intro' },
-        { autoSpeak: true, pose: 'pointing', poseDurationMs: 3800 },
+        { autoSpeak: true, pose: 'pointing', poseDurationMs: 3800, scriptOnly: true },
       );
     } else if (state.screen === 'levelComplete' && prevScreen !== 'levelComplete') {
       santaHasSpokenTitle = false;
@@ -3090,6 +3166,7 @@ export function createGameUI(root, options = {}) {
         }, reducedMotion ? 20 : 460);
         break;
       case 'play-dashboard':
+        hideWelcomeBubbleImmediately();
         if (savedProgress) {
           modalView = 'playChoice';
           renderHud();
@@ -3111,6 +3188,8 @@ export function createGameUI(root, options = {}) {
       case 'continue-game':
         if (!savedProgress || isCampaignComplete(levels, savedProgress)) return;
         cancelPendingDashboardSpeech();
+        hideWelcomeBubbleImmediately();
+        setSantaPose('happy', 1800);
         setSantaPose('happy', 1800);
         applySantaAvatarPose('happy');
         modalView = null;
@@ -3147,6 +3226,7 @@ export function createGameUI(root, options = {}) {
         renderOverlay();
         break;
       case 'play':
+        hideWelcomeBubbleImmediately();
         getActiveAudio()?.unlock?.();
         cancelPendingDashboardSpeech();
         setSantaPose('happy', 1800);
@@ -3201,6 +3281,7 @@ export function createGameUI(root, options = {}) {
         renderOverlay();
         break;
       case 'start-tutorial':
+        hideWelcomeBubbleImmediately();
         modalView = null;
         renderHud();
         renderOverlay();
@@ -3318,6 +3399,20 @@ export function createGameUI(root, options = {}) {
         updateVoiceStatusDom();
         break;
       }
+      case 'santa-welcome-replay':
+        if (state.screen === 'title' && !modalView) {
+          santa.replay();
+          updateVoiceStatusDom();
+        }
+        break;
+      case 'santa-welcome-skip':
+        if (state.screen === 'title') {
+          santaLineToken += 1;
+          if (typeof santa.skip === 'function') santa.skip();
+          else santa.stopSpeaking?.();
+          updateVoiceStatusDom();
+        }
+        break;
       case 'santa-replay':
         santaVisible = true;
         renderSantaCard();

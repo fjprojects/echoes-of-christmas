@@ -19,6 +19,7 @@
 import { resolveApiBaseUrl } from './api.js';
 import { getActiveAudio } from './audio.js';
 import { CAMPAIGN_MANIFEST, LEVEL_BY_ID } from '../game/campaignManifest.js';
+import { SANTA_LEVEL_INTROS } from './santaLevelIntros.js';
 
 const VOICE_MUTE_KEY = 'echoes-of-christmas-santa-voice-muted';
 const VOICE_VOL_KEY = 'echoes-of-christmas-santa-voice-vol';
@@ -180,42 +181,27 @@ export const SANTA_SCRIPTS = Object.freeze({
  * When a story clip file is not present yet, subtitles display cleanly without
  * pretending audio played.
  */
+const levelIntroVoiceFiles = Object.fromEntries(
+  Object.entries(SANTA_LEVEL_INTROS).map(([id, intro]) => [`intro:${id}`, intro.audioFile]),
+);
+
 export const SANTA_VOICE_FILES = Object.freeze({
   'greeting:ho-ho-ho': 'ho-ho-ho.mp3',
   'title:intro': 'title-intro.mp3',
-  'intro:first-echo': 'first-echo-intro.mp3',
-  'intro:frosty-detour': 'frosty-detour-intro.mp3',
-  'intro:patient-step': 'patient-step-intro.mp3',
-  'intro:cottage-loop': 'cottage-loop-intro.mp3',
-  'intro:first-lantern': 'first-lantern-intro.mp3',
+  ...levelIntroVoiceFiles,
   'hint:first-echo': 'first-echo-hint.mp3',
   'encouragement:first-echo:progressEcho': 'first-echo-progress-echo.mp3',
   'encouragement:first-echo:progressGate': 'first-echo-progress-gate.mp3',
   'victory:first-echo': 'first-echo-victory.mp3',
-  'intro:two-hands': 'two-hands-intro.mp3',
-  'intro:twin-alcoves': 'twin-alcoves-intro.mp3',
-  'intro:split-bridge': 'split-bridge-intro.mp3',
-  'intro:north-gate-relay': 'north-gate-relay-intro.mp3',
-  'intro:courtyard-wait': 'courtyard-wait-intro.mp3',
   'hint:two-hands': 'two-hands-hint.mp3',
   'encouragement:two-hands:progressEcho': 'two-hands-progress-echo.mp3',
   'encouragement:two-hands:progressGate': 'two-hands-progress-gate.mp3',
   'victory:two-hands': 'two-hands-victory.mp3',
-  'intro:lantern-grove': 'lantern-grove-intro.mp3',
-  'intro:lantern-pass': 'lantern-pass-intro.mp3',
-  'intro:three-pines': 'three-pines-intro.mp3',
-  'intro:frost-relay': 'frost-relay-intro.mp3',
-  'intro:ember-keeper': 'ember-keeper-intro.mp3',
   'hint:lantern-grove': 'lantern-grove-hint.mp3',
   'encouragement:lantern-grove:progressEcho': 'lantern-grove-progress-echo.mp3',
   'encouragement:lantern-grove:progressLantern': 'lantern-grove-progress-lantern.mp3',
   'encouragement:lantern-grove:progressGate': 'lantern-grove-progress-gate.mp3',
   'victory:lantern-grove': 'lantern-grove-victory.mp3',
-  'intro:echo-choir': 'echo-choir-intro.mp3',
-  'intro:reverse-hymn': 'reverse-hymn-intro.mp3',
-  'intro:bell-courtyard': 'bell-courtyard-intro.mp3',
-  'intro:silent-choir': 'silent-choir-intro.mp3',
-  'intro:duet-in-f': 'duet-in-f-intro.mp3',
   'hint:echo-choir': 'echo-choir-hint.mp3',
   'encouragement:echo-choir:progressEcho': 'echo-choir-progress-echo.mp3',
   'encouragement:echo-choir:progressMelody1': 'echo-choir-note-c.mp3',
@@ -228,47 +214,24 @@ export const SANTA_VOICE_FILES = Object.freeze({
   'encouragement:echo-choir:progressBlocked': 'echo-choir-blocked.mp3',
   'encouragement:echo-choir:progressGate': 'echo-choir-gate.mp3',
   'victory:echo-choir': 'echo-choir-victory.mp3',
-  'intro:everlight-arch': 'everlight-arch-intro.mp3',
-  'intro:frost-symphony': 'frost-symphony-intro.mp3',
-  'intro:triple-chime': 'triple-chime-intro.mp3',
-  'intro:midnight-procession': 'midnight-procession-intro.mp3',
-  'intro:great-everlight': 'great-everlight-intro.mp3',
   'campaignVictory:victory': 'campaign-victory.mp3',
 });
 
-export function normalizeDialogueForClipMatch(text) {
-  return String(text ?? '')
-    .replace(/[\u2018\u2019]/g, "'")
-    .replace(/[\u201C\u201D]/g, '"')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
 /**
- * Return the exact canonical script line that corresponds to a prerecorded `clipKey`.
- * Used to ensure a prerecorded Kokoro MP3 is NEVER played if live AI (or any
- * other source) produced different spoken words.
+ * Exact spoken text for each prerecorded clip. A local recording only plays
+ * when the requested line matches this text, so live AI or edited dialogue can
+ * never play an unrelated prerecorded recording just because a clip key exists.
  */
-export function getExpectedClipText(clipKey) {
-  if (!clipKey || typeof clipKey !== 'string') return '';
-  if (clipKey === 'greeting:ho-ho-ho') return 'Ho ho ho!';
-  if (clipKey === 'title:intro') return SANTA_SCRIPTS.title.intro;
-  if (clipKey === 'campaignVictory:victory') return SANTA_SCRIPTS.victory.victory;
+export const SANTA_VOICE_TEXTS = Object.freeze({
+  'greeting:ho-ho-ho': 'Ho ho ho!',
+  'title:intro': SANTA_SCRIPTS.title.intro,
+  ...Object.fromEntries(
+    Object.entries(SANTA_LEVEL_INTROS).map(([id, intro]) => [`intro:${id}`, intro.text]),
+  ),
+});
 
-  const parts = clipKey.split(':');
-  const [type, key, progressTag] = parts;
-  if (!type || !key) return '';
-  return getFallbackDialogue({
-    levelId: key,
-    type,
-    progressTag: progressTag || '',
-  });
-}
-
-export function doesClipMatchText(clipKey, displayedText) {
-  const expected = normalizeDialogueForClipMatch(getExpectedClipText(clipKey));
-  const actual = normalizeDialogueForClipMatch(displayedText);
-  return Boolean(expected && actual && expected === actual);
+function normalizeVoiceText(text) {
+  return String(text ?? '').replace(/\s+/g, ' ').trim();
 }
 
 const LEVEL_ORDER = CAMPAIGN_MANIFEST.map((lvl) => lvl.id);
@@ -359,6 +322,13 @@ export function getFallbackDialogue({
   const script = SANTA_SCRIPTS[key];
   const manifest = LEVEL_BY_ID[key];
 
+  // All 25 campaign rooms use their own handcrafted intro and matching Kokoro
+  // recording. The four original chapter openers are preserved in that text.
+  if (type === 'intro') {
+    const campaignIntro = SANTA_LEVEL_INTROS[key];
+    if (campaignIntro) return campaignIntro.text;
+  }
+
   if (!script && manifest) {
     if (type === 'hint') return manifest.hint;
     if (type === 'victory') {
@@ -423,6 +393,7 @@ export function createSantaStoryteller(options = {}) {
   const timeoutMs = Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : 6000;
   const voiceBaseUrl = options.voiceBaseUrl || './audio/santa/';
   const voiceManifest = options.voiceManifest || SANTA_VOICE_FILES;
+  const voiceTexts = options.voiceTexts || SANTA_VOICE_TEXTS;
   const voiceEndpoint = resolveVoiceEndpoint(options.voiceEndpoint);
   const cache = new Map();
   const missingClipKeys = new Set();
@@ -450,7 +421,7 @@ export function createSantaStoryteller(options = {}) {
   let activeClipKey = '';
   let activeLine = '';
   let lastSkippedClipKey = '';
-  let pendingAutoSpeak = null; // { line, clipKey, mood } queued when browser blocks autoplay
+  let pendingAutoSpeak = null; // { line, clipKey, mood, options } queued when browser blocks autoplay
   let unlockListenerAttached = false;
   let speaking = false;
   let destroyed = false;
@@ -494,11 +465,11 @@ export function createSantaStoryteller(options = {}) {
     detachUnlockListener();
     const target = e?.target;
     if (target && typeof target.closest === 'function') {
-      if (target.closest('[data-action="santa-skip"]')) {
+      if (target.closest('[data-action="santa-skip"], [data-action="santa-welcome-skip"], [data-action="santa-welcome-replay"]')) {
         pendingAutoSpeak = null;
         return;
       }
-      if (target.closest('[data-action="santa-voice"]')) {
+      if (target.closest('[data-action="santa-voice"], [data-action="santa-replay"]')) {
         return;
       }
     }
@@ -506,12 +477,16 @@ export function createSantaStoryteller(options = {}) {
     pendingAutoSpeak = null;
     if (!pending || destroyed || voiceMuted) return;
     if (pending.clipKey && pending.clipKey === lastSkippedClipKey) return;
-    speak(pending.line, pending.clipKey, { force: true, mood: pending.mood });
+    speak(pending.line, pending.clipKey, {
+      ...(pending.options || {}),
+      force: true,
+      mood: pending.mood,
+    });
   }
 
-  function queueAutoSpeakOnGesture(line, clipKey, mood = 'warm') {
+  function queueAutoSpeakOnGesture(line, clipKey, mood = 'warm', options = {}) {
     if (destroyed || voiceMuted || typeof window === 'undefined') return;
-    pendingAutoSpeak = { line, clipKey, mood };
+    pendingAutoSpeak = { line, clipKey, mood, options };
     if (!unlockListenerAttached) {
       unlockListenerAttached = true;
       window.addEventListener('pointerdown', onFirstGestureForVoice, { passive: true, capture: true });
@@ -822,6 +797,11 @@ export function createSantaStoryteller(options = {}) {
     const clipKey = clipKeyOverride || currentClipKey;
     const force = Boolean(speakOptions?.force);
     const mood = speakOptions?.mood || 'warm';
+    const localOnly = Boolean(speakOptions?.localOnly);
+    const onStart = typeof speakOptions?.onStart === 'function' ? speakOptions.onStart : null;
+    const onEnded = typeof speakOptions?.onEnded === 'function' ? speakOptions.onEnded : null;
+    const onFailed = typeof speakOptions?.onFailed === 'function' ? speakOptions.onFailed : null;
+    const onBlocked = typeof speakOptions?.onBlocked === 'function' ? speakOptions.onBlocked : null;
     if (!line || voiceMuted || destroyed) return false;
     if (!force && clipKey && clipKey === lastSkippedClipKey) return false;
     if (!force && (speaking || lastVoiceStatus === 'loading') && activeClipKey === clipKey && activeLine === line) {
@@ -838,84 +818,116 @@ export function createSantaStoryteller(options = {}) {
     const token = speechToken;
 
     const fileName = voiceManifest?.[clipKey];
-    const clipMatchesText = Boolean(fileName) && (
-      speakOptions?.skipTextMatchCheck === true || doesClipMatchText(clipKey, line)
+    const expectedText = voiceTexts?.[clipKey];
+    const textMatchesRecording = typeof expectedText === 'string'
+      && normalizeVoiceText(expectedText) === normalizeVoiceText(line);
+    const hasMatchingRecording = Boolean(
+      fileName && textMatchesRecording && hasHtmlAudio() && !missingClipKeys.has(clipKey),
     );
-    if (fileName && clipMatchesText && hasHtmlAudio() && !missingClipKeys.has(clipKey)) {
-      let fallbackAttempted = false;
-      const handleAudioFailure = (err) => {
-        if (token !== speechToken || destroyed || fallbackAttempted) return;
-        fallbackAttempted = true;
-        const failedEl = activeAudioEl;
-        activeAudioEl = null;
-        if (failedEl) releaseAudioElement(failedEl);
+    if (!hasMatchingRecording) {
+      const noMatchMessage = fileName && !textMatchesRecording
+        ? 'This line has no matching prerecorded voice clip. Subtitles are shown instead.'
+        : 'No matching Santa voice clip was found. Subtitles are shown instead.';
+      if (localOnly) {
+        setVoiceStatus('text-only', noMatchMessage);
+        if (onFailed) onFailed();
+        return false;
+      }
+      if (voiceRequest) {
+        void speakWithServerTts(line, clipKey, token, mood);
+        return true;
+      }
+      return speakWithBrowserFallback(line, clipKey, token, noMatchMessage);
+    }
 
-        if (err?.name === 'NotAllowedError') {
-          speaking = false;
-          activeClipKey = '';
-          activeLine = '';
-          lastVoiceProvider = '';
-          getActiveAudio()?.setSpeechDucking?.(false);
-          setVoiceStatus('text-only', 'Tap Replay or the voice button to hear Santa. Subtitles are shown.');
-          notifyVoiceStatus();
-          queueAutoSpeakOnGesture(line, clipKey, mood);
+    let fallbackAttempted = false;
+    let startNotified = false;
+    const notifyStart = () => {
+      if (startNotified || token !== speechToken || destroyed) return;
+      startNotified = true;
+      if (onStart) onStart();
+    };
+    const handleAudioFailure = (err) => {
+      if (token !== speechToken || destroyed || fallbackAttempted) return;
+      fallbackAttempted = true;
+      const failedEl = activeAudioEl;
+      activeAudioEl = null;
+      if (failedEl) releaseAudioElement(failedEl);
+
+      if (err?.name === 'NotAllowedError') {
+        speaking = false;
+        activeClipKey = '';
+        activeLine = '';
+        lastVoiceProvider = '';
+        getActiveAudio()?.setSpeechDucking?.(false);
+        setVoiceStatus('text-only', 'Tap Replay or the voice button to hear Santa. Subtitles are shown.');
+        notifyVoiceStatus();
+        if (onBlocked) onBlocked();
+        queueAutoSpeakOnGesture(line, clipKey, mood, {
+          localOnly,
+          onStart: onStart || undefined,
+          onEnded: onEnded || undefined,
+          onFailed: onFailed || undefined,
+          onBlocked: onBlocked || undefined,
+        });
+        return;
+      }
+
+      missingClipKeys.add(clipKey);
+      if (localOnly) {
+        setVoiceStatus('text-only', 'No natural Santa voice clip could play. Subtitles are shown instead.');
+        finishSpeech(token);
+        if (onFailed) onFailed();
+        return;
+      }
+      if (voiceRequest) {
+        void speakWithServerTts(line, clipKey, token, mood);
+      } else if (!speakWithBrowserFallback(line, clipKey, token, 'No natural Santa voice clip was found. Subtitles are shown instead.')) {
+        finishSpeech(token);
+      }
+    };
+
+    try {
+      const url = `${voiceBaseUrl}${fileName}`;
+      const el = new Audio(url);
+      el.volume = voiceVolume;
+      el.preload = 'auto';
+      activeAudioEl = el;
+      activeClipKey = clipKey;
+      activeLine = line;
+      speaking = true;
+      lastVoiceProvider = 'recorded';
+      setVoiceStatus('recorded', '');
+      getActiveAudio()?.setSpeechDucking?.(true);
+
+      el.onplay = () => {
+        if (token !== speechToken || destroyed || voiceMuted) {
+          releaseAudioElement(el);
           return;
         }
-
-        missingClipKeys.add(clipKey);
-        if (voiceRequest) {
-          void speakWithServerTts(line, clipKey, token, mood);
-        } else if (!speakWithBrowserFallback(line, clipKey, token, 'No natural Santa voice clip was found. Subtitles are shown instead.')) {
-          finishSpeech(token);
-        }
-      };
-
-      try {
-        const url = `${voiceBaseUrl}${fileName}`;
-        const el = new Audio(url);
-        el.volume = voiceVolume;
-        el.preload = 'auto';
-        activeAudioEl = el;
+        speaking = true;
         activeClipKey = clipKey;
         activeLine = line;
-        speaking = true;
         lastVoiceProvider = 'recorded';
-        setVoiceStatus('recorded', '');
         getActiveAudio()?.setSpeechDucking?.(true);
+        notifyStart();
+      };
+      el.onended = () => {
+        if (token !== speechToken || destroyed) return;
+        finishSpeech(token);
+        if (onEnded) onEnded();
+      };
+      el.onerror = () => handleAudioFailure({ name: 'MediaError' });
 
-        el.onplay = () => {
-          if (token !== speechToken || destroyed || voiceMuted) {
-            releaseAudioElement(el);
-            return;
-          }
-          speaking = true;
-          activeClipKey = clipKey;
-          activeLine = line;
-          lastVoiceProvider = 'recorded';
-          getActiveAudio()?.setSpeechDucking?.(true);
-        };
-        el.onended = () => {
-          if (token !== speechToken || destroyed) return;
-          finishSpeech(token);
-        };
-        el.onerror = () => handleAudioFailure({ name: 'MediaError' });
-
-        const p = el.play();
-        if (p && typeof p.catch === 'function') {
-          p.catch((err) => handleAudioFailure(err));
-        }
-        return true;
-      } catch (err) {
-        handleAudioFailure(err);
-        return speaking;
+      const p = el.play();
+      if (p && typeof p.then === 'function') {
+        p.then(() => notifyStart(), (err) => handleAudioFailure(err));
       }
-    }
-
-    if (voiceRequest) {
-      void speakWithServerTts(line, clipKey, token, mood);
       return true;
+    } catch (err) {
+      handleAudioFailure(err);
+      return speaking;
     }
-    return speakWithBrowserFallback(line, clipKey, token, 'Natural voice service is not configured. Subtitles are shown instead.');
   }
 
   function setVoiceMuted(muted) {
@@ -954,6 +966,7 @@ export function createSantaStoryteller(options = {}) {
     const clipKey = progressTag ? `${type}:${key}:${progressTag}` : `${type}:${key}`;
     const cacheKey = clipKey;
     const force = Boolean(requestOptions?.force);
+    const scriptOnly = Boolean(requestOptions?.scriptOnly);
     const fallbackMood = type === 'victory' || type === 'campaignVictory'
       ? 'celebrating'
       : type === 'hint'
@@ -983,7 +996,7 @@ export function createSantaStoryteller(options = {}) {
 
     currentClipKey = clipKey;
 
-    if (cache.has(cacheKey)) {
+    if (!scriptOnly && cache.has(cacheKey)) {
       const cached = { ...cache.get(cacheKey), isUpdate: false };
       currentLine = cached.text;
       currentSource = cached.source;
@@ -1014,7 +1027,7 @@ export function createSantaStoryteller(options = {}) {
     currentProvider = 'script-fallback';
     if (typeof onUpdate === 'function' && reqId === activeRequestId && !destroyed) onUpdate(fallbackResult);
 
-    if (!endpoint || !fetchImpl || destroyed) {
+    if (scriptOnly || !endpoint || !fetchImpl || destroyed) {
       cache.set(cacheKey, {
         text: fallbackText,
         mood: fallbackMood,
@@ -1123,6 +1136,12 @@ export function createSantaStoryteller(options = {}) {
     hasAiEndpoint: () => Boolean(endpoint),
     hasVoiceService: () => Boolean(voiceRequest),
     hasSpeechSupport: hasSpeech,
+    hasPendingAutoSpeak: () => Boolean(pendingAutoSpeak),
+    hasMatchingRecording: (clipKey, text) => {
+      const expected = voiceTexts?.[clipKey];
+      return Boolean(voiceManifest?.[clipKey] && expected !== undefined
+        && normalizeVoiceText(expected) === normalizeVoiceText(text));
+    },
     getCacheSize: () => cache.size,
     destroy() {
       destroyed = true;

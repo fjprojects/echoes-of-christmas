@@ -1660,6 +1660,18 @@ html[data-reduced-motion='true'] *::after {
   text-wrap: pretty;
 }
 
+.eoc-welcome-controls {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+  pointer-events: auto;
+}
+
+.eoc-welcome-controls .eoc-santa-btn {
+  padding: 3px 10px;
+  font-size: 0.72rem;
+}
+
 .eoc-dash-panel {
   width: min(468px, 100%);
   padding: 30px 30px 28px;
